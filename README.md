@@ -6,12 +6,13 @@ A Claude Code plugin with tools and methods for genealogical research, built aro
 
 | Skill | Status | What it does |
 |---|---|---|
+| `yandex-archive` | available | Careful downloader for scans on Yandex Archive: saves only what the site's own viewer loads (preview, or full size through the viewer's 1:1 button), with a manifest, checksums and hard stops. See "Yandex Archive downloader" below. |
 | `handwritten-scan-reading` | available | Evidence-grade reading of handwritten archival scans (registers, tables, faint manuscripts); includes an owner review page and cost accounting. See "Handwritten scan reading" below. |
-| archival search methodology, evidence templates, integrity checkers, scan downloaders, research orchestration guide, owner notifications, PDF helpers | planned | See [ROADMAP.md](ROADMAP.md). |
+| archival search methodology, evidence templates, integrity checkers, scan downloaders for other portals, research orchestration guide, owner notifications, PDF helpers | planned | See [ROADMAP.md](ROADMAP.md). |
 
 Shared pieces that are useful beyond handwriting, such as the owner review page (`build_review.py`) and the transcript cost tool (`cost_from_transcripts.py`), currently live inside `skills/handwritten-scan-reading/scripts/` so that the skill folder stays self-contained when copied as a plain skill. They are scheduled to become separate skills; see ROADMAP.md.
 
-Everything in this repository is generic and local. It contains no private data and nothing here is published.
+Everything in this repository is generic and local. It contains no private data and nothing here is published. The Yandex Archive downloader needs Node 22+ (see its section below).
 
 ## Handwritten scan reading
 
@@ -44,7 +45,7 @@ From a local clone:
 claude --plugin-dir /path/to/genealogy-research-toolkit
 ```
 
-Once the repository is published, install it from the marketplace or repository URL that its owner announces. The plugin currently provides the skill `handwritten-scan-reading` and the agents `scan-reader` and `scan-reader-inherit`.
+Once the repository is published, install it from the marketplace or repository URL that its owner announces. The plugin currently provides the skills `handwritten-scan-reading` and `yandex-archive` and the agents `scan-reader` and `scan-reader-inherit`.
 
 ### As plain skills (no plugin)
 
@@ -108,6 +109,77 @@ scan -> passport -> locate (draw boxes, EYE CHECK) -> crop (record + header + ma
 
 Details: `docs/workflow.md`.
 
+## Yandex Archive downloader
+
+The skill `yandex-archive` downloads scans of a case on Yandex Archive (yandex.ru/archive) that you are entitled to view, and records a direct link, size and checksum for each. It drives a real, signed-in Chrome and saves only the bytes that the site's own viewer loaded; it makes no requests of its own to image or API endpoints.
+
+### Requirements
+
+- Node 22 or newer (the code uses the built-in `fetch`, `WebSocket` and `node:test`); no packages to install.
+- Google Chrome, signed in to Yandex, plus one of:
+  - `--via kimi` (default): the Kimi WebBridge extension and its local daemon, which drive your main Chrome;
+  - `--via profile`: nothing extra; the tool starts a separate Chrome profile with remote debugging, and you sign in to Yandex once in that window.
+
+### Install
+
+As a plugin (`claude --plugin-dir /path/to/genealogy-research-toolkit`) the skill comes with the plugin. As a plain skill:
+
+```
+cp -R skills/yandex-archive  <your project>/.claude/skills/
+```
+
+The scripts travel with the skill folder, so the copy is self-contained.
+
+### Finding the scripts directory
+
+```
+# from a local clone (also the plugin --plugin-dir case):
+S=/path/to/genealogy-research-toolkit/skills/yandex-archive/scripts
+# installed from a marketplace (look in the plugin cache):
+S=$(dirname "$(find ~/.claude/plugins -path '*yandex-archive/scripts/yadl.mjs' | head -1)")
+# plain-skill install:
+S=.claude/skills/yandex-archive/scripts      # or ~/.claude/skills/... for a user install
+echo "$S" && ls "$S"
+```
+
+### Quick start
+
+```
+OUT=~/archive-scans/case-1; mkdir -p "$OUT"          # keep it outside any git repository
+node $S/test.mjs                                      # offline self-test
+node $S/yadl.mjs status                               # bridge and profile state
+node $S/yadl.mjs download https://yandex.ru/archive/catalog/<case-id> -r 7 -o "$OUT" --delay 8 >> "$OUT/run.log" 2>&1
+node $S/yadl.mjs download https://yandex.ru/archive/catalog/<case-id> -r 95-97 -o "$OUT" --delay 8 --max 20 --full >> "$OUT/run.log" 2>&1
+node $S/yadl.mjs download https://yandex.ru/archive/catalog/<case-id>/95 -o "$OUT" --no-ocr --via profile
+```
+
+Flags: `-r` scan numbers (`7`, `95-97`, `95,97,100-101`), `-o` output directory, `--full` full size through the viewer's own 1:1 button instead of the preview, `--no-ocr` do not save OCR, `--via kimi|profile`, `--profile-dir` / env `YANDEX_ARCHIVE_PROFILE_DIR` for the separate profile, `--delay`, `--max`, `--overwrite`, `--timeout`. Default pacing is looser for preview (5 s, 50 scans); use `--delay 8 --max 20` as the working rule. The script is not a replacement for reading the case: see the sibling skill `handwritten-scan-reading` for evidence-grade reading of what you download.
+
+### Output
+
+```
+<out>/images/<id8>-scan-0095.jpg                       the image, byte for byte
+<out>/ocr/<id8>-scan-0095.structuredMarkup.json        OCR markup (navigation only)
+<out>/ocr/<id8>-scan-0095.ocr.txt                      OCR text lines (navigation only)
+<out>/manifest.json
+<out>/run.log                                          you create it with the shell redirect
+<out>/SHA256SUMS                                       you create it after the download
+```
+
+Manifest fields per scan: `case_id`, `scan`, `url` (direct scan link), `node_id`, `page_title`, `downloaded_at` (UTC), `via`, `files` (`image`, `markup_json`, `ocr_txt`), `image` (`format`, `width`, `height`, `bytes`, `sha256`, `kind` = `preview` or `original`, a masked `viewer_request`, and for `--full` the preview's size and sha256) and `sha256` of every file. Signature, expiry and token values are never written. Yandex overlays a watermark per delivery, so a sha256 identifies one delivery, not the scan.
+
+### Stop conditions
+
+The run stops at once, without retries, on HTTP 401/403/429, a captcha, a sign-in requirement or a redirect to the passport page, a message about restricted access, an unexpected redirect, or no image within the timeout. Saved files stay. The step is handed to you; the tool never bypasses it. It also never presses the viewer's "eye" ("mark as viewed") button.
+
+### Responsible use
+
+- Follow the site's terms of use; download only material you may view, at a human pace, and stop when the site pushes back.
+- Never bypass a captcha, a login or an access limit.
+- The tool stores no session data, cookies or credentials. A separate profile directory does hold your sign-in: keep it private and out of git.
+- Keep scans outside git (`scans/` and `yadl-out/` are ignored here as a safety net) and do not redistribute them.
+- Yandex OCR is navigation only; it is not evidence of what a record says or lacks.
+
 ## Choosing models
 
 | Stage | Recommended | Notes |
@@ -144,6 +216,7 @@ Reader JSON is model output and is treated as untrusted: field ids must match `^
 ## Tests
 
 ```
+node skills/yandex-archive/scripts/test.mjs
 python3 skills/handwritten-scan-reading/tests/test_path_safety.py
 python3 skills/handwritten-scan-reading/tests/test_cost.py
 ```

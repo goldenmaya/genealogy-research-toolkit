@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- New skill `yandex-archive`: a Yandex Archive scan downloader (`scripts/yadl.mjs`, Node 22+, no dependencies) with English documentation. Two modes (preview, and `--full` through the viewer's own 1:1 button), two drivers (`--via kimi`, `--via profile`), a manifest with sha256, output split into `images/` and `ocr/`, pacing, and hard stops on 401/403/429, captcha and login. It saves only what the viewer itself loads and makes no requests of its own.
+- The separate-profile directory and Chrome path are configurable (`--profile-dir`, `YANDEX_ARCHIVE_PROFILE_DIR`, `CHROME_BIN`, `KIMI_WEBBRIDGE_BIN`) with OS-aware defaults.
+- Offline tests with synthetic ids (`node skills/yandex-archive/scripts/test.mjs`).
+- `.gitignore` excludes `scans/` and `yadl-out/`.
+
 ## 0.2.0 (unreleased)
 
 - Added MIT LICENSE.

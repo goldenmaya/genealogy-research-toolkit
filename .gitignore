@@ -6,3 +6,6 @@ work/
 out/
 site/
 *.local.md
+# downloaded archive scans (never commit)
+scans/
+yadl-out/

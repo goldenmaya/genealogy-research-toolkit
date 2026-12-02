@@ -1,7 +1,7 @@
 {
   "name": "genealogy-research-toolkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
-  "description": "A toolkit for genealogical research with Claude Code. First skill: evidence-grade reading of handwritten archival scans (image preparation, mandatory zoom, field-level uncertainty, owner review page, cost accounting). More skills are planned, see ROADMAP.md.",
-  "keywords": ["genealogy", "family-history", "archives", "research", "handwriting", "htr", "transcription", "paleography"]
+  "description": "A toolkit for genealogical research with Claude Code. Skills: evidence-grade reading of handwritten archival scans (image preparation, mandatory zoom, field-level uncertainty, owner review page, cost accounting), and a careful Yandex Archive scan downloader (viewer-only capture, manifest, checksums, hard stops). More skills are planned, see ROADMAP.md.",
+  "keywords": ["genealogy", "family-history", "archives", "research", "handwriting", "htr", "transcription", "paleography", "yandex-archive", "scan-downloader", "archival-scans"]
 }
