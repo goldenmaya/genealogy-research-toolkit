@@ -1,0 +1,21 @@
+{
+  "_comment": "USD per 1M tokens. Check against your own billing before relying on the numbers. A null price means: unknown, the script prints tokens only and a warning. Override on the command line with --price or --prices.",
+  "date": "2026-12-02",
+  "currency": "USD per 1M tokens",
+  "models": [
+    {"match": "claude-opus-5-5",   "input": 4.0, "cache_write_5m": 5.0,  "cache_write_1h": 8.0, "cache_read": 0.20, "output": 20.0,
+     "note": "5m write, read and output as used in the source project's cost notes; 1h write assumed 2x input (verify)"},
+    {"match": "claude-sonnet-5-5", "input": 2.0, "cache_write_5m": 2.5,  "cache_write_1h": 4.0, "cache_read": 0.10, "output": 10.0,
+     "note": "same source; 1h write assumed 2x input (verify)"},
+    {"match": "claude-haiku-4-5",  "input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0, "cache_read": 0.10, "output": 5.0,
+     "note": "published Haiku 4.5 prices as known at the table date"},
+    {"match": "claude-haiku-5",    "input": null, "cache_write_5m": null, "cache_write_1h": null, "cache_read": null, "output": null,
+     "note": "price not recorded in this table: fill in or pass --price"},
+    {"match": "claude-fable",      "input": null, "cache_write_5m": null, "cache_write_1h": null, "cache_read": null, "output": null,
+     "note": "price not recorded in this table: fill in or pass --price"},
+    {"match": "claude-opus",       "input": null, "cache_write_5m": null, "cache_write_1h": null, "cache_read": null, "output": null,
+     "note": "other Opus versions: fill in or pass --price"},
+    {"match": "claude-sonnet",     "input": null, "cache_write_5m": null, "cache_write_1h": null, "cache_read": null, "output": null,
+     "note": "other Sonnet versions: fill in or pass --price"}
+  ]
+}

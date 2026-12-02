@@ -1,0 +1,138 @@
+{
+ "schema": 1,
+ "pageTitle": "Example review",
+ "heading": "Example review (synthetic data)",
+ "collection": "example",
+ "readerModel": "example-model",
+ "costNote": "Synthetic numbers for the example only.",
+ "records": [
+  {
+   "id": "X-001",
+   "tab": "Example record",
+   "title": "Example record 12",
+   "model": "example-model",
+   "ctx": {
+    "doc": "Placeholder table scan (synthetic).",
+    "entry": "Row 12.",
+    "why": "Show how the review page works.",
+    "question": "What is written in each cell of row 12?"
+   },
+   "overview": {
+    "img": "placeholder-scan.png",
+    "caption": "Whole placeholder page."
+   },
+   "crops": [
+    {
+     "img": "placeholder-scan.png",
+     "caption": "Record row with its header."
+    }
+   ],
+   "fields": [
+    {
+     "id": "f01",
+     "name": "Record number",
+     "group": "row",
+     "reading": "12",
+     "status": "confident",
+     "key": true,
+     "kind": "field",
+     "detail": "",
+     "model": "example-model",
+     "img": "fields/f01.jpg",
+     "source_row": "| f01 | Record number | row | 12 | confident | yes | 70,210,120,60 | x4 |  |"
+    },
+    {
+     "id": "f02",
+     "name": "Day",
+     "group": "row",
+     "reading": "7",
+     "status": "confident",
+     "key": false,
+     "kind": "field",
+     "detail": "",
+     "model": "example-model",
+     "img": "fields/f02.jpg",
+     "source_row": "| f02 | Day | row | 7 | confident | no | 210,210,100,60 | x4 |  |"
+    },
+    {
+     "id": "f03",
+     "name": "Given name",
+     "group": "row",
+     "reading": "Alpha?",
+     "status": "single",
+     "key": true,
+     "kind": "field",
+     "detail": "second letter unclear",
+     "model": "example-model",
+     "img": "fields/f03.jpg",
+     "source_row": "| f03 | Given name | row | Alpha? | single | yes | 430,210,300,60 | x4 | second letter unclear |"
+    },
+    {
+     "id": "f04",
+     "name": "Age",
+     "group": "row",
+     "reading": "{3|2}5",
+     "status": "disputed",
+     "key": true,
+     "kind": "field",
+     "detail": "first digit open at the top, compared with the 3 in the date column",
+     "model": "example-model",
+     "img": "fields/f04.jpg",
+     "source_row": "| f04 | Age | row | {3|2}5 | disputed | yes | 770,210,100,60 | x4 | first digit open at the top, compared with the 3 in the date column |"
+    },
+    {
+     "id": "f05",
+     "name": "Class",
+     "group": "row",
+     "reading": "[...]",
+     "status": "illegible",
+     "key": false,
+     "kind": "field",
+     "detail": "ink faded, nothing to read",
+     "model": "example-model",
+     "img": "fields/f05.jpg",
+     "source_row": "| f05 | Class | row | [...] | illegible | no | 910,210,300,60 | x4 | ink faded, nothing to read |"
+    },
+    {
+     "id": "f06",
+     "name": "Witness note",
+     "group": "row",
+     "reading": "Beta?",
+     "status": "single",
+     "key": false,
+     "kind": "field",
+     "detail": "last letter uncertain",
+     "model": "example-model",
+     "img": "fields/f06.jpg",
+     "source_row": "| f06 | Witness note | row | Beta? | single | no | 1260,210,260,60 | x4 | last letter uncertain |"
+    }
+   ],
+   "cost": {
+    "rows": [
+     {
+      "kind": "reader",
+      "label": "In-context reader",
+      "model": "example-model",
+      "inp": 60,
+      "cw5m": 150000,
+      "cw1h": 0,
+      "cr": 2500000,
+      "out": 30000,
+      "cost": 1.9
+     },
+     {
+      "kind": "prep",
+      "label": "Locate draft",
+      "model": "example-model-small",
+      "inp": 6,
+      "cw5m": 35000,
+      "cw1h": 0,
+      "cr": 110000,
+      "out": 1300,
+      "cost": 0.1
+     }
+    ]
+   }
+  }
+ ]
+}

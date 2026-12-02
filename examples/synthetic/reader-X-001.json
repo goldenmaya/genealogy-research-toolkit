@@ -1,0 +1,108 @@
+{
+ "id": "X-001",
+ "model": "example-model",
+ "fields": [
+  {
+   "id": "f01",
+   "name": "Record number",
+   "group": "row",
+   "reading": "12",
+   "status": "confident",
+   "key": true,
+   "crop": [
+    70,
+    210,
+    120,
+    60
+   ],
+   "kind": "field",
+   "detail": "",
+   "model": "example-model"
+  },
+  {
+   "id": "f02",
+   "name": "Day",
+   "group": "row",
+   "reading": "7",
+   "status": "confident",
+   "key": false,
+   "crop": [
+    210,
+    210,
+    100,
+    60
+   ],
+   "kind": "field",
+   "detail": "",
+   "model": "example-model"
+  },
+  {
+   "id": "f03",
+   "name": "Given name",
+   "group": "row",
+   "reading": "Alpha?",
+   "status": "single",
+   "key": true,
+   "crop": [
+    430,
+    210,
+    300,
+    60
+   ],
+   "kind": "field",
+   "detail": "second letter unclear",
+   "model": "example-model"
+  },
+  {
+   "id": "f04",
+   "name": "Age",
+   "group": "row",
+   "reading": "{3|2}5",
+   "status": "disputed",
+   "key": true,
+   "crop": [
+    770,
+    210,
+    100,
+    60
+   ],
+   "kind": "field",
+   "detail": "first digit open at the top, compared with the 3 in the date column",
+   "model": "example-model"
+  },
+  {
+   "id": "f05",
+   "name": "Class",
+   "group": "row",
+   "reading": "[...]",
+   "status": "illegible",
+   "key": false,
+   "crop": [
+    910,
+    210,
+    300,
+    60
+   ],
+   "kind": "field",
+   "detail": "ink faded, nothing to read",
+   "model": "example-model"
+  },
+  {
+   "id": "f06",
+   "name": "Witness note",
+   "group": "row",
+   "reading": "Beta?",
+   "status": "single",
+   "key": false,
+   "crop": [
+    1260,
+    210,
+    260,
+    60
+   ],
+   "kind": "field",
+   "detail": "last letter uncertain",
+   "model": "example-model"
+  }
+ ]
+}
