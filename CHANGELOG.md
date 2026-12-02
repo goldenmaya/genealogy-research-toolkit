@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unreleased)
 
+- Added MIT LICENSE.
 - Repository and plugin renamed from `archival-htr-toolkit` to `genealogy-research-toolkit`: the scope widens from handwriting to genealogical research in general; scan reading is the first skill.
 - README restructured: toolkit overview and skill list first, handwriting skill as its own section.
 - Added ROADMAP.md with planned skills and tools (search methodology, evidence templates, integrity checkers, downloaders, orchestration guide, notifications, PDF helpers).

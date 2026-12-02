@@ -150,4 +150,4 @@ python3 skills/handwritten-scan-reading/tests/test_cost.py
 
 ## License
 
-License: to be decided before publication.
+Licensed under the MIT License, see [LICENSE](LICENSE).
