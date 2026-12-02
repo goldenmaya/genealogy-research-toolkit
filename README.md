@@ -1,8 +1,23 @@
-# archival-htr-toolkit
+# genealogy-research-toolkit
 
-A Claude Code plugin for reading handwritten archival scans (registers, tables, faint or damaged manuscripts) with Claude, in a way that keeps a human in charge of every uncertain field.
+A Claude Code plugin with tools and methods for genealogical research, built around one rule: Claude does the legwork, the human owner decides every uncertain fact.
 
-It packages one skill, one reader agent and a few small scripts:
+## Skills
+
+| Skill | Status | What it does |
+|---|---|---|
+| `handwritten-scan-reading` | available | Evidence-grade reading of handwritten archival scans (registers, tables, faint manuscripts); includes an owner review page and cost accounting. See "Handwritten scan reading" below. |
+| archival search methodology, evidence templates, integrity checkers, scan downloaders, research orchestration guide, owner notifications, PDF helpers | planned | See [ROADMAP.md](ROADMAP.md). |
+
+Shared pieces that are useful beyond handwriting, such as the owner review page (`build_review.py`) and the transcript cost tool (`cost_from_transcripts.py`), currently live inside `skills/handwritten-scan-reading/scripts/` so that the skill folder stays self-contained when copied as a plain skill. They are scheduled to become separate skills; see ROADMAP.md.
+
+Everything in this repository is generic and local. It contains no private data and nothing here is published.
+
+## Handwritten scan reading
+
+The first skill reads handwritten archival scans (registers, tables, faint or damaged manuscripts) with Claude, in a way that keeps a human in charge of every uncertain field.
+
+It consists of one skill, one reader agent and a few small scripts:
 
 - prepare a scan: SHA-256 passport, record crops with the column header, gray and contrast (CLAHE) views, sized to Claude's vision limits;
 - zoom into unclear and key fields (digits, dates, names, class words) at x3-x4 and more;
@@ -12,7 +27,7 @@ It packages one skill, one reader agent and a few small scripts:
 
 It is not an OCR engine. The method is a single Opus reader that looks at the image, zooms where it matters, and does not fill gaps from expectations. See `skills/handwritten-scan-reading/references/lessons-learned.md` for what was tried and what failed.
 
-## Requirements
+## Requirements (handwriting skill)
 
 - Claude Code (any plan that gives access to an Opus-class model for the reader).
 - Python 3.9 or newer. No third-party packages are required.
@@ -26,10 +41,10 @@ It is not an OCR engine. The method is a single Opus reader that looks at the im
 From a local clone:
 
 ```
-claude --plugin-dir /path/to/archival-htr-toolkit
+claude --plugin-dir /path/to/genealogy-research-toolkit
 ```
 
-Once the repository is published, install it from the marketplace or repository URL that its owner announces. The plugin provides the skill `handwritten-scan-reading` and the agents `scan-reader` and `scan-reader-inherit`.
+Once the repository is published, install it from the marketplace or repository URL that its owner announces. The plugin currently provides the skill `handwritten-scan-reading` and the agents `scan-reader` and `scan-reader-inherit`.
 
 ### As plain skills (no plugin)
 
@@ -49,7 +64,7 @@ The scripts travel with the skill (`skills/handwritten-scan-reading/scripts`), s
 
 ```
 # from a local clone of this repository (also the plugin --plugin-dir case):
-S=/path/to/archival-htr-toolkit/skills/handwritten-scan-reading/scripts
+S=/path/to/genealogy-research-toolkit/skills/handwritten-scan-reading/scripts
 # installed from a marketplace (look in the plugin cache):
 S=$(dirname "$(find ~/.claude/plugins -path '*handwritten-scan-reading/scripts/crop_views.py' | head -1)")
 # plain-skill install:
