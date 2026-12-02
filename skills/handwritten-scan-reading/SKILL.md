@@ -8,7 +8,7 @@ version: 0.1.0
 
 Evidence-grade reading of handwritten images with Claude. Not an OCR model: the reading is a visual judgement by a model that zooms into hard places, and the OWNER of the material makes the final decision on each field.
 
-Scripts live in `scripts/` next to this file (plugin install: `${CLAUDE_PLUGIN_ROOT}/skills/handwritten-scan-reading/scripts`; plain skill install: `.claude/skills/handwritten-scan-reading/scripts`). Called below as `<SCRIPTS>`. Run them with `python3 -I`. Pillow is optional; ImageMagick (`magick`) is the fallback.
+Scripts live in `scripts/` next to this file. Below they are called `<SCRIPTS>`. The orchestrator substitutes the real absolute path before running a command or briefing an agent: plugin install: `${CLAUDE_PLUGIN_ROOT}/skills/handwritten-scan-reading/scripts` (the variable is available to the agent, not necessarily to a user shell); plain skill install: `.claude/skills/handwritten-scan-reading/scripts` (project) or `~/.claude/skills/handwritten-scan-reading/scripts` (user). Never pass the literal text `<SCRIPTS>` to a subagent. Run them with `python3 -I`. Pillow is optional; ImageMagick (`magick`) is the fallback.
 
 ## Principles
 
@@ -56,5 +56,5 @@ Reading a small or downscaled view; trusting a Sonnet bounding box unseen; confi
 - `references/review-page.md`: page schema, owner decisions, binding validator, neutral context.
 - `references/blind-ab.md`: optional two-reader protocol.
 - `references/lessons-learned.md`: pilot facts, costs, how to validate another model.
-- `examples/synthetic/` in the repository: a placeholder scan, reader output and review data; build it to see the page.
+- `examples/synthetic/` in the repository (not part of the skill folder: absent when the skill is copied as a plain skill; get it from the repository): a placeholder scan, reader output and review data; build it to see the page.
 - `tests/test_path_safety.py`: path-safety tests.

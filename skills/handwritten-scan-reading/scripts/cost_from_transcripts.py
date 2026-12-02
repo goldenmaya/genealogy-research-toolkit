@@ -5,7 +5,7 @@ Transcripts live in  ~/.claude/projects/<project-dir>/<session-id>/subagents/age
 session is ~/.claude/projects/<project-dir>/<session-id>.jsonl). Usage is deduplicated by message.id
 (the same message is written several times, once per content block; the largest value of each counter
 is kept). Prices come from prices.json (dated) and are looked up per ACTUAL model of each message;
-a model without a price is reported with tokens only and a warning, never priced with a default.
+a model without a price is reported with tokens only and a warning, never priced with a default. Haiku 5.5 uses a higher tier for a request whose total prompt tokens (input + cache writes + cache reads) exceed 100,000.
 Cost is the API list price, not a share of a subscription limit.
 
 Examples:
@@ -137,15 +137,26 @@ def main():
         r["messages"] += 1
         for k in FIELDS:
             r[k] += v["c"][k]
-    for r in rows.values():
-        p = price_for(r["model"], models)
+    # price every message on its own: the Haiku tier depends on the prompt size of EACH request
+    for (fp, model), r in rows.items():
+        p = price_for(model, models)
         if p is None or any(p.get(k) is None for k in FIELDS):
             r["priced"], r["cost_usd"] = False, None
-            warn[r["model"]] = "no price for model %r in %s (date %s): tokens only. Use --price or edit the table." % (r["model"], os.path.basename(a.prices), date)
-        else:
-            r["cost_usd"] = round(sum(r[k] * p[k] for k in FIELDS) / 1e6, 4)
-            if "assumed" in (p.get("note") or ""):
-                warn.setdefault("~" + p["match"], "note for %s: %s" % (p["match"], p["note"]))
+            warn[model] = "no price for model %r in %s (date %s): tokens only. Use --price or edit the table." % (model, os.path.basename(a.prices), date)
+            continue
+        total = 0.0
+        for v in msgs.values():
+            if v["file"] != fp or v["model"] != model:
+                continue
+            c = v["c"]
+            q = p
+            thr = p.get("prompt_threshold")
+            if thr and p.get("above") and (c["input"] + c["cache_write_5m"] + c["cache_write_1h"] + c["cache_read"]) > thr:
+                q = p["above"]
+            total += sum(c[k] * q[k] for k in FIELDS) / 1e6
+        r["cost_usd"] = round(total, 4)
+        if p.get("note") and "assumed" in p["note"]:
+            warn.setdefault("~" + p["match"], "note for %s: %s" % (p["match"], p["note"]))
     out = sorted(rows.values(), key=lambda r: (r["label"], r["model"]))
     priced = [r["cost_usd"] for r in out if r["priced"]]
     summary = {"price_table_date": date, "files": len(files), "unique_messages": len(msgs), "rows": out,

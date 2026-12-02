@@ -41,12 +41,28 @@ cp -R skills/handwritten-scan-reading  <your project>/.claude/skills/
 mkdir -p <your project>/.claude/agents && cp agents/*.md <your project>/.claude/agents/
 ```
 
-The scripts travel with the skill (`skills/handwritten-scan-reading/scripts`), so the copy is self-contained. In the agent files, `<SCRIPTS>` then means `.claude/skills/handwritten-scan-reading/scripts`.
+The scripts travel with the skill (`skills/handwritten-scan-reading/scripts`), so the copy is self-contained. `examples/` is not part of the skill folder and is not copied; take it from the repository. In the agent files, `<SCRIPTS>` then means `.claude/skills/handwritten-scan-reading/scripts`.
+
+## Finding the scripts directory
+
+`${CLAUDE_PLUGIN_ROOT}` is set for the agent that Claude Code runs, not in your own shell; do not paste it into a terminal. In your shell, set `S` yourself:
+
+```
+# from a local clone of this repository (also the plugin --plugin-dir case):
+S=/path/to/archival-htr-toolkit/skills/handwritten-scan-reading/scripts
+# installed from a marketplace (look in the plugin cache):
+S=$(dirname "$(find ~/.claude/plugins -path '*handwritten-scan-reading/scripts/crop_views.py' | head -1)")
+# plain-skill install:
+S=.claude/skills/handwritten-scan-reading/scripts      # or ~/.claude/skills/... for a user install
+echo "$S" && ls "$S"
+```
+
+Inside Claude Code the orchestrator replaces `<SCRIPTS>` in skill and agent text with the real absolute path before running commands or briefing the reader.
 
 ## Quick start
 
 ```
-S=skills/handwritten-scan-reading/scripts          # or ${CLAUDE_PLUGIN_ROOT}/skills/handwritten-scan-reading/scripts
+S=skills/handwritten-scan-reading/scripts          # set this once, see "Finding the scripts directory"
 python3 -I $S/scan_passport.py scan.jpg --id R-001 --out work/R-001/passport.json
 python3 -I $S/draw_boxes.py scan.jpg work/R-001/boxes.jpg --box 100,1200,2400,320     # LOOK at the result
 python3 -I $S/crop_views.py scan.jpg work/R-001 --record 100,1200,2400,320 --header 100,300,2400,200 --margin 60
