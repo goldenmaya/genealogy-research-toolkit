@@ -130,6 +130,7 @@ Reader JSON is model output and is treated as untrusted: field ids must match `^
 
 ```
 python3 skills/handwritten-scan-reading/tests/test_path_safety.py
+python3 skills/handwritten-scan-reading/tests/test_cost.py
 ```
 
 ## License
