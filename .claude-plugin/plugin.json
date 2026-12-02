@@ -1,0 +1,6 @@
+{
+  "name": "archival-htr-toolkit",
+  "version": "0.1.0",
+  "description": "Evidence-grade reading of handwritten archival scans with Claude: image preparation, mandatory zoom, field-level uncertainty, an owner review page, and cost accounting.",
+  "keywords": ["handwriting", "htr", "transcription", "archives", "genealogy", "vision", "paleography"]
+}
