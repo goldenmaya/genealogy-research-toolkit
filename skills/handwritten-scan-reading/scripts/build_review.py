@@ -30,6 +30,8 @@ import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import _img  # noqa: E402
 STATUSES = ("confident", "single", "disputed", "illegible", "reference")
 DEFAULT_STATUS_WORDS = {
     "confident": ["confident"], "single": ["single"], "disputed": ["disputed", "contested"],
@@ -181,28 +183,48 @@ def check_schema(d, img_dir, errors):
     if d.get("schema") != 1:
         errors.append("root: schema must be 1 (toolkit-review/1)")
     imgs, rids = set(), set()
+
+    def add_img(v, where):
+        if isinstance(v, str) and v:
+            imgs.add(v)
+        else:
+            errors.append("%s: image path must be a non-empty string, got %r" % (where, v))
     for r in d.get("records", []):
         w = r.get("id", "?")
         need(r, ["id", "tab", "title", "fields"], w)
         if r.get("id") in rids:
             errors.append("duplicate record id " + w)
         rids.add(r.get("id"))
+        try:
+            _img.check_id(r.get("id"), "record id")
+        except _img.ToolError as e:
+            errors.append(str(e))
         if r.get("overview"):
-            imgs.add(r["overview"].get("img"))
+            add_img(r["overview"].get("img"), w + "/overview")
         for c in r.get("crops", []):
-            imgs.add(c.get("img"))
+            add_img(c.get("img"), w + "/crops")
         for f in r.get("fields", []):
             ww = "%s/%s" % (w, f.get("id"))
             need(f, ["id", "name", "reading", "status"], ww)
+            for i in (f.get("fids") or [f.get("id")]):
+                try:
+                    _img.check_id(i, "field id")
+                except _img.ToolError as e:
+                    errors.append("%s: %s" % (ww, e))
             if f.get("status") not in STATUSES:
                 errors.append("%s: status %r not in %s" % (ww, f.get("status"), list(STATUSES)))
             if f.get("img"):
-                imgs.add(f["img"])
+                add_img(f["img"], ww)
             else:
                 errors.append(ww + ": missing field crop `img`")
     for i in sorted(x for x in imgs if x):
-        if not os.path.exists(os.path.join(img_dir, i)):
-            errors.append("image file not found: " + os.path.join(img_dir, i))
+        try:
+            p = _img.safe_join(img_dir, i, "image path")
+        except _img.ToolError as e:
+            errors.append(str(e))
+            continue
+        if not os.path.isfile(p):
+            errors.append("image file not found: " + i)
     return imgs
 
 
@@ -255,9 +277,13 @@ def main():
         for i in imgs:
             if not i:
                 continue
-            dst = os.path.join(a.out, i)
+            try:
+                src_p = _img.safe_join(a.img_dir, i, "image path")
+                dst = _img.safe_join(a.out, i, "image path")
+            except _img.ToolError as e:
+                sys.exit("error: " + str(e))
             os.makedirs(os.path.dirname(dst) or a.out, exist_ok=True)
-            shutil.copy2(os.path.join(a.img_dir, i), dst)
+            shutil.copy2(src_p, dst)
     with open(a.template, encoding="utf-8") as f:
         html = f.read()
     blob = json.dumps(d, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")

@@ -7,6 +7,7 @@ x to the right, y down from the top edge, EXIF orientation is NOT applied.
 import hashlib
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,35 @@ def _run(args):
     if r.returncode != 0:
         raise ToolError("command failed: %s\n%s" % (" ".join(args[:4]), r.stderr.strip()[:400]))
     return r.stdout
+
+
+SAFE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def check_id(value, what="id"):
+    """Ids from JSON become file names: only letters, digits, dot, underscore, hyphen; no '.'/'..' alone."""
+    if not isinstance(value, str) or not SAFE_ID.match(value) or value in (".", ".."):
+        raise ToolError("unsafe %s %r (allowed: letters, digits, '.', '_', '-')" % (what, value))
+    return value
+
+
+def safe_join(base, rel, what="path"):
+    """Join a relative path from untrusted JSON onto `base`.
+
+    Rejects absolute paths, drive letters, backslashes, NUL, '..' components, and anything whose
+    realpath leaves realpath(base) (symlinks included). Returns the joined path.
+    """
+    if not isinstance(rel, str) or not rel or "\0" in rel or "\\" in rel:
+        raise ToolError("unsafe %s %r" % (what, rel))
+    if os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel):
+        raise ToolError("unsafe %s %r: absolute paths are not allowed" % (what, rel))
+    if ".." in rel.split("/"):
+        raise ToolError("unsafe %s %r: '..' is not allowed" % (what, rel))
+    joined = os.path.join(base, rel)
+    rb, rp = os.path.realpath(base), os.path.realpath(joined)
+    if rp != rb and not rp.startswith(rb + os.sep):
+        raise ToolError("unsafe %s %r: resolves outside %s" % (what, rel, base))
+    return joined
 
 
 def sha256(path):

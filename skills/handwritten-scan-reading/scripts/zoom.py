@@ -62,7 +62,7 @@ def main():
                 flds = [x for r in d.get("records", []) for x in r.get("fields", [])]
             for fld in flds or []:
                 if fld.get("crop"):
-                    jobs.append((fld["id"], tuple(int(v) for v in fld["crop"])))
+                    jobs.append((_img.check_id(fld.get("id"), "field id"), tuple(int(v) for v in fld["crop"])))
         if not jobs:
             raise _img.ToolError("give --box or --fields-json")
         for fid, box in jobs:
@@ -74,7 +74,7 @@ def main():
                     name = "%s.jpg" % fid if len(tones) == 1 else "%s-%s.jpg" % (fid, tone)
                 else:
                     name = "zoom-x%d-y%d-w%d-h%d-s%s-%s.png" % (box[0], box[1], box[2], box[3], ("%g" % s), tone)
-                _img.render(src, box, os.path.join(a.outdir, name), tone, s)
+                _img.render(src, box, _img.safe_join(a.outdir, name, "output name"), tone, s)
                 rec["files"].append(name)
             if s < a.scale:
                 rec["note"] = "scale reduced to stay within the vision limits"
