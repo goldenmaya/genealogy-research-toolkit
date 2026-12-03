@@ -6,6 +6,7 @@
 - The separate-profile directory and Chrome path are configurable (`--profile-dir`, `YANDEX_ARCHIVE_PROFILE_DIR`, `CHROME_BIN`, `KIMI_WEBBRIDGE_BIN`) with OS-aware defaults.
 - Offline tests with synthetic ids (`node skills/yandex-archive/scripts/test.mjs`).
 - `.gitignore` excludes `scans/` and `yadl-out/`.
+- README: a disclaimer for the Yandex Archive downloader (no affiliation with Yandex; the license covers the code only, not downloaded material; the user is responsible for complying with the site's terms). LICENSE copyright holder set to goldenmaya.
 
 ## 0.2.0 (unreleased)
 

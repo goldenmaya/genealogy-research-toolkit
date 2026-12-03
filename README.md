@@ -12,7 +12,7 @@ A Claude Code plugin with tools and methods for genealogical research, built aro
 
 Shared pieces that are useful beyond handwriting, such as the owner review page (`build_review.py`) and the transcript cost tool (`cost_from_transcripts.py`), currently live inside `skills/handwritten-scan-reading/scripts/` so that the skill folder stays self-contained when copied as a plain skill. They are scheduled to become separate skills; see ROADMAP.md.
 
-Everything in this repository is generic and local. It contains no private data and nothing here is published. The Yandex Archive downloader needs Node 22+ (see its section below).
+Everything in this repository is generic and local. It contains no private data. The Yandex Archive downloader needs Node 22+ (see its section below).
 
 ## Handwritten scan reading
 
@@ -180,6 +180,10 @@ The run stops at once, without retries, on HTTP 401/403/429, a captcha, a sign-i
 - Keep scans outside git (`scans/` and `yadl-out/` are ignored here as a safety net) and do not redistribute them.
 - Yandex OCR is navigation only; it is not evidence of what a record says or lacks.
 
+### Disclaimer
+
+This project is independent and is not affiliated with, endorsed by or supported by Yandex. The MIT License covers the code and documentation of this repository only; it grants no rights to the scans, images, OCR text or other material you download with it, which remain subject to the rights of the archives that hold them and to the site's terms of use. You alone are responsible for making sure that your use of the site and of any downloaded material is lawful and permitted by those terms. The site may change at any time, and the tool may stop working or behave differently as a result. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
+
 ## Choosing models
 
 | Stage | Recommended | Notes |
@@ -223,4 +227,4 @@ python3 skills/handwritten-scan-reading/tests/test_cost.py
 
 ## License
 
-Licensed under the MIT License, see [LICENSE](LICENSE).
+Licensed under the MIT License, see [LICENSE](LICENSE). The license covers this repository's code and documentation, not archival material downloaded or read with it (see "Disclaimer" under the Yandex Archive downloader).
