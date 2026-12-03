@@ -39,13 +39,28 @@ It is not an OCR engine. The method is a single Opus reader that looks at the im
 
 ### As a plugin
 
-From a local clone:
+This repository is also a plugin marketplace. In Claude Code (2.1.275 or later):
+
+```
+/plugin install genealogy-research-toolkit --marketplace goldenmaya/genealogy-research-toolkit
+```
+
+On older versions, add the marketplace first and then install from it:
+
+```
+/plugin marketplace add goldenmaya/genealogy-research-toolkit
+/plugin install genealogy-research-toolkit@goldenmaya
+```
+
+Update later with `/plugin marketplace update goldenmaya`. Releases are listed on the [Releases page](https://github.com/goldenmaya/genealogy-research-toolkit/releases).
+
+From a local clone (for development):
 
 ```
 claude --plugin-dir /path/to/genealogy-research-toolkit
 ```
 
-Once the repository is published, install it from the marketplace or repository URL that its owner announces. The plugin currently provides the skills `handwritten-scan-reading` and `yandex-archive` and the agents `scan-reader` and `scan-reader-inherit`.
+The plugin provides the skills `handwritten-scan-reading` and `yandex-archive` and the agents `scan-reader` and `scan-reader-inherit`.
 
 ### As plain skills (no plugin)
 
