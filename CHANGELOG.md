@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Plugin icon (`.claude-plugin/icon.png`, 1024 px; source in `docs/assets/icon-source.svg`): a loupe over a register cell with the pre-reform letter yat.
+
 ## 0.3.0 (2026-12-03)
 
 First public release. It includes everything from 0.1.0 and 0.2.0, which were never released separately.

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- genealogy-research-toolkit icon: a loupe over a register cell with the pre-reform letter yat -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2C3959"/>
+      <stop offset="1" stop-color="#18203A"/>
+    </linearGradient>
+    <clipPath id="lens"><circle cx="450" cy="450" r="290"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <line x1="672" y1="672" x2="850" y2="850" stroke="#D2A24C" stroke-width="116" stroke-linecap="round"/>
+  <circle cx="450" cy="450" r="290" fill="#F3E8CD"/>
+  <g clip-path="url(#lens)">
+    <g stroke="#CDB88C" stroke-width="12">
+      <line x1="120" y1="262" x2="780" y2="262"/>
+      <line x1="120" y1="628" x2="780" y2="628"/>
+      <line x1="232" y1="120" x2="232" y2="780"/>
+    </g>
+    <g stroke="#6A5238" stroke-width="18" fill="none" stroke-linecap="round">
+      <path d="M290 222 c26-44 40 36 66-4 s32-40 58 0 32 36 58-10 M520 222 c26-36 44 30 70-4"/>
+      <path d="M290 700 c26-40 40 36 66 0 s36-36 62 4"/>
+    </g>
+    <text x="470" y="582" text-anchor="middle" font-family="Times New Roman" font-size="380" fill="#1F2A44">Ѣ</text>
+  </g>
+  <circle cx="450" cy="450" r="290" fill="none" stroke="#D2A24C" stroke-width="60"/>
+  <path d="M250 330 A225 225 0 0 1 332 225" fill="none" stroke="#FFFFFF" stroke-opacity=".6" stroke-width="18" stroke-linecap="round"/>
+</svg>
