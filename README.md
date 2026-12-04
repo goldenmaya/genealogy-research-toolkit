@@ -7,6 +7,7 @@ A Claude Code plugin with tools and methods for genealogical research, built aro
 | Skill | Status | What it does |
 |---|---|---|
 | `yandex-archive` | available | Careful downloader for scans on Yandex Archive: saves only what the site's own viewer loads (preview, or full size through the viewer's 1:1 button), with a manifest, checksums and hard stops. See "Yandex Archive downloader" below. |
+| `elar-archive` | available | Downloader for case scans on regional archive portals built on the ELAR system (Deep Zoom file viewer): runs inside your own signed-in Chrome tab, saves each file at its native zoom level, then packs the files into a case folder with a manifest and SHA-256. See "ELAR archive downloader" below. |
 | `handwritten-scan-reading` | available | Evidence-grade reading of handwritten archival scans (registers, tables, faint manuscripts); includes an owner review page and cost accounting. See "Handwritten scan reading" below. |
 | archival search methodology, evidence templates, integrity checkers, scan downloaders for other portals, research orchestration guide, owner notifications, PDF helpers | planned | See [ROADMAP.md](ROADMAP.md). |
 
@@ -60,7 +61,7 @@ From a local clone (for development):
 claude --plugin-dir /path/to/genealogy-research-toolkit
 ```
 
-The plugin provides the skills `handwritten-scan-reading` and `yandex-archive` and the agents `scan-reader` and `scan-reader-inherit`.
+The plugin provides the skills `handwritten-scan-reading`, `yandex-archive` and `elar-archive` and the agents `scan-reader` and `scan-reader-inherit`.
 
 ### As plain skills (no plugin)
 
@@ -199,6 +200,30 @@ The run stops at once, without retries, on HTTP 401/403/429, a captcha, a sign-i
 
 This project is independent and is not affiliated with, endorsed by or supported by Yandex. The MIT License covers the code and documentation of this repository only; it grants no rights to the scans, images, OCR text or other material you download with it, which remain subject to the rights of the archives that hold them and to the site's terms of use. You alone are responsible for making sure that your use of the site and of any downloaded material is lawful and permitted by those terms. The site may change at any time, and the tool may stop working or behave differently as a result. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
 
+## ELAR archive downloader
+
+The skill `elar-archive` saves every file of one case from a regional archive portal built on the ELAR system (file list `StorageFilesList.aspx`, Deep Zoom viewer, tiles from `ImageFile.ashx`). You sign in and open the case's file list in Chrome yourself (Claude opens the file viewer with the list's own button); Claude pastes `skills/elar-archive/scripts/elar_inpage.js` into that tab through a browser automation tool, starts it as a background job in the page and polls its progress. Files go to the browser's normal download folder; `elar_pack.py` then moves them into a case folder, validates every JPEG, reports missing files and writes `manifest.json` with sizes and SHA-256.
+
+- Guided run: Claude leads a non-technical owner step by step, one action per message: automatic checks (extension, Chrome download settings with the read-only `scripts/elar_check_chrome.py`, disk space), only the failed settings, the archive link, the owner's own sign-in, a proposed case folder, a choice of resolution (native level by default, measured sizes), a two-file pilot with a time, space and cost forecast, the owner's "yes", the run with progress, packing and checks. The final report gives the full absolute path of the case folder, the file count, size, missing files and cost. See "Guided run" in `skills/elar-archive/SKILL.md`.
+- Designed and tested with Claude Code and the Claude in Chrome extension only. Requirements: Claude Code with Chrome integration (a direct Anthropic plan and `/login`; see the setup guide), Google Chrome; Python 3.9+ for packing; Node 22+ only for the tests.
+- Model: the whole run happens in the normal session. Sonnet 5.5 is enough for this work (browser driving, polling, checks); Opus only for a new or unusual portal. To switch for the session only, type `/model`, choose Sonnet and press `s`; `/model sonnet` typed directly also saves it as the default for new sessions.
+- One file at a time (the server serves only the file shown in the viewer), one request per file by default; hard stop on 401/403/429; captchas, sign-in and access messages are handed to you.
+- Browser: tested only in Google Chrome (Claude Code's Chrome integration also supports Microsoft Edge, untested here; the settings check reads only Chrome's profile). Pasting the page script by hand into another browser's console is untested. See the "Which browser" section of the setup guide.
+- First-time setup for people who are not used to browsers and scripts (Chrome settings, permissions, downloads, sleep, network): [SETUP.md](skills/elar-archive/SETUP.md).
+- Long runs slow down on the server side. The file list page needs a periodic reload, and `skills/elar-archive/scripts/elar_cycle.js` does it between files (stop after the current file, save the run's settings and results in the page session, reload, find the file's row on any list page, reopen the viewer, resume with the same settings). Its tests (`tests/test_cycle.mjs`) run it against a fake page; the live site itself is not tested automatically.
+- Testing scope: the pure helpers (`tests/test_inpage.mjs`), the reload cycle (`tests/test_cycle.mjs`) and the downloader's run loop with stop after save, hard stops, resume bookkeeping and the level probe (`tests/test_run.mjs`) run offline against fakes. The browser-driving code (`step`, `navigateTo`, `run`, `savePage`, the canvas work of the level probe) is otherwise tested only on the live site; the fakes cannot prove the site's timings or responses.
+- Choose the native zoom level: the top level of the pyramid is usually an upscale. See `skills/elar-archive/SKILL.md`.
+- Same responsible-use rules and disclaimer as for the Yandex Archive downloader: the code is MIT, the scans are not; follow the archive's terms; the project is not affiliated with any archive or with the vendor of the ELAR system.
+
+Known limitations (0.4.0):
+
+- Tested on one regional archive portal; other ELAR portals may differ.
+- Open the viewer on the first file yourself (click the magnifier of the first row): on a freshly loaded list a script click was observed to reload the page. After the page reloads during a long run, the viewer may need to be reopened with a real mouse click.
+- An HTTP 5xx error page from the server stops the run; resume from the last saved file.
+- A case with a single file is not supported yet.
+- The level probe looks at one tile in the middle of the image; on spreads or blank pages check the suggestion against the pixel sizes.
+- Live-tested parts: file switching, level probe, page-reload cycle with resume, list pages 1-2. Lists longer than two pages (over about 300 files) were not tested live.
+
 ## Choosing models
 
 | Stage | Recommended | Notes |
@@ -206,12 +231,15 @@ This project is independent and is not affiliated with, endorsed by or supported
 | Locate (draft boxes) | Sonnet draft + your eye check | never trust a draft unseen |
 | Read | Opus, one in-context reader with zoom | the only validated configuration |
 | Mechanical (hash, crop, copy, grep) | scripts, or Haiku | no judgement involved |
+| ELAR download | the session's model; Sonnet 5.5 is enough | switch with `/model` (press `s` for this session only; `/model sonnet` also saves the default); Opus only for a new or unusual portal |
 
-Override the reader model: the `model` parameter when spawning `scan-reader` (alias `opus|sonnet|haiku|fable`, or a full ID such as `claude-opus-5-5`); the variant `agents/scan-reader-inherit.md` (uses the session model); or edit `model:` in `agents/scan-reader.md`. Quality caveat: only the Opus in-context reader with zoom was validated. Re-validate any other model on records whose true reading you know before trusting it (`skills/handwritten-scan-reading/references/lessons-learned.md`). No script in this toolkit calls a model, so there is nothing else to configure; the reader's output and the review page record the model that was used.
+Override the reader model: the `model` parameter when spawning `scan-reader` (on an Agent tool call it takes a model alias, `opus|sonnet|haiku|fable`, not a full model ID or `inherit`); the variant `agents/scan-reader-inherit.md` (uses the session model); or edit `model:` in `agents/scan-reader.md` (the frontmatter field also accepts a full model ID such as `claude-opus-5-5`, or `inherit`). Quality caveat: only the Opus in-context reader with zoom was validated. Re-validate any other model on records whose true reading you know before trusting it (`skills/handwritten-scan-reading/references/lessons-learned.md`). No script in this toolkit calls a model, so there is nothing else to configure; the reader's output and the review page record the model that was used.
 
 ## Costs
 
-Costs are API list prices, not a share of a subscription limit. In the pilots, one in-context reader with zoom cost roughly $2 to $2.6 per record with Opus 5.5 (long contexts are dominated by cache reads), a Sonnet locate draft a few cents, and a blind A + B + adjudicator set several times more. Measure your own with `cost_from_transcripts.py` (dedup by message id; prices from `prices.json`, dated; unknown models are reported without a price, never with a default). Fill in or override prices for models not in the table.
+Costs are API list prices, not a share of a subscription limit: on a Pro/Max subscription no money is charged; the subscription's usage limit is used. In the pilots, one in-context reader with zoom cost roughly $2 to $2.6 per record with Opus 5.5 (long contexts are dominated by cache reads), a Sonnet locate draft a few cents, and a blind A + B + adjudicator set several times more. Measure your own with `cost_from_transcripts.py` (dedup by message id; prices from `prices.json`, dated; unknown models are reported without a price, never with a default). Fill in or override prices for models not in the table.
+
+Options: `--since` / `--until` (ISO 8601) count only messages in a time window, for example one run; `--forecast DONE TOTAL` adds a linear forecast (per unit, whole job, remaining, in money and tokens); `--as-model MODEL` prices all usage at another model's rates, labelled as an estimate (the transcripts price each message by the model that ran it); `--json` / `--csv`. Every output has totals per model, per role (main session or subagent) and per agent (transcript file), and the caveat above. A path that does not exist (such as `<session>/subagents` when no subagent ran) is skipped with a warning. The ELAR report format is in `skills/elar-archive/COSTS.md`.
 
 ## Limitations
 
@@ -236,8 +264,13 @@ Reader JSON is model output and is treated as untrusted: field ids must match `^
 
 ```
 node skills/yandex-archive/scripts/test.mjs
-python3 skills/handwritten-scan-reading/tests/test_path_safety.py
-python3 skills/handwritten-scan-reading/tests/test_cost.py
+node skills/elar-archive/tests/test_inpage.mjs
+node skills/elar-archive/tests/test_cycle.mjs
+node skills/elar-archive/tests/test_run.mjs
+python3 -I skills/elar-archive/tests/test_pack.py
+python3 -I skills/elar-archive/tests/test_check_chrome.py
+python3 -I skills/handwritten-scan-reading/tests/test_path_safety.py
+python3 -I skills/handwritten-scan-reading/tests/test_cost.py
 ```
 
 ## License

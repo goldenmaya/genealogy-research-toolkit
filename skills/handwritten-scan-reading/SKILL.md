@@ -43,7 +43,7 @@ Optional by explicit request only: blind A/B reading (`references/blind-ab.md`).
 | Mechanical (copy, crop, hash, grep) | scripts, or Haiku | no reading judgement involved |
 | Review page build | script | deterministic |
 
-Change the reader model by: the `model` parameter when spawning the agent (alias `opus|sonnet|haiku|fable` or a full ID such as `claude-opus-5-5`); using `agents/scan-reader-inherit.md` (session model); or editing `model:` in the agent file. Quality caveat: only the Opus in-context reader with zoom was validated. Any cheaper or different model must be re-validated on records whose true reading the owner knows before it is trusted (procedure in `references/lessons-learned.md`). The reader records its model in the output; the review page and cost block show it.
+Change the reader model by: the `model` parameter when spawning the agent (on an Agent tool call it takes an alias only, `opus|sonnet|haiku|fable`, not a full model ID or `inherit`); using `agents/scan-reader-inherit.md` (session model); or editing `model:` in the agent file (a full model ID such as `claude-opus-5-5`, or `inherit`, is accepted there). Quality caveat: only the Opus in-context reader with zoom was validated. Any cheaper or different model must be re-validated on records whose true reading the owner knows before it is trusted (procedure in `references/lessons-learned.md`). The reader records its model in the output; the review page and cost block show it.
 
 ## Common mistakes
 

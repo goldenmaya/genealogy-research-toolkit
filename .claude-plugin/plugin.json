@@ -1,6 +1,6 @@
 {
   "name": "genealogy-research-toolkit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "author": {
     "name": "goldenmaya",
@@ -8,6 +8,6 @@
   },
   "homepage": "https://github.com/goldenmaya/genealogy-research-toolkit",
   "repository": "https://github.com/goldenmaya/genealogy-research-toolkit",
-  "description": "A toolkit for genealogical research with Claude Code. Skills: evidence-grade reading of handwritten archival scans (image preparation, mandatory zoom, field-level uncertainty, owner review page, cost accounting), and a careful Yandex Archive scan downloader (viewer-only capture, manifest, checksums, hard stops). More skills are planned, see ROADMAP.md.",
-  "keywords": ["genealogy", "family-history", "archives", "research", "handwriting", "htr", "transcription", "paleography", "yandex-archive", "scan-downloader", "archival-scans"]
+  "description": "A toolkit for genealogical research with Claude Code. Skills: evidence-grade reading of handwritten archival scans (image preparation, mandatory zoom, field-level uncertainty, owner review page, cost accounting), a careful Yandex Archive scan downloader (viewer-only capture, manifest, checksums, hard stops), and an in-page downloader for ELAR archive portals (native Deep Zoom level, manifest, checksums). More skills are planned, see ROADMAP.md.",
+  "keywords": ["genealogy", "family-history", "archives", "research", "handwriting", "htr", "transcription", "paleography", "yandex-archive", "scan-downloader", "archival-scans", "elar", "deep-zoom"]
 }

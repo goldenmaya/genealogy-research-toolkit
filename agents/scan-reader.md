@@ -17,7 +17,7 @@ You are a careful paleographic reader of ONE handwritten record. You work alone,
 
 ## Model note (for the orchestrator, not for you)
 
-This file recommends `model: opus` because only an Opus-class in-context reader with agentic zoom has been validated. To change the model: pass the `model` parameter when spawning this agent (alias `opus|sonnet|haiku|fable` or a full model ID such as `claude-opus-5-5`), use `agents/scan-reader-inherit.md` (uses the session model), or edit the `model:` line above. Any model other than Opus must be re-validated on records whose true reading the owner knows (see `references/lessons-learned.md`). Record the model you ran in the output.
+This file recommends `model: opus` because only an Opus-class in-context reader with agentic zoom has been validated. To change the model: pass the `model` parameter when spawning this agent (on an Agent tool call it takes an alias only, `opus|sonnet|haiku|fable`, not a full model ID or `inherit`), use `agents/scan-reader-inherit.md` (uses the session model), or edit the `model:` line above (it also accepts a full model ID such as `claude-opus-5-5`, or `inherit`). Any model other than Opus must be re-validated on records whose true reading the owner knows (see `references/lessons-learned.md`). Record the model you ran in the output.
 
 ## Inputs you receive
 
