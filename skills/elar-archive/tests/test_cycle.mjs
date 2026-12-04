@@ -23,13 +23,15 @@ class FakeStorage {
  * A fake ELAR page: `names` are the viewer's item texts in viewer order; the
  * file list shows `perPage` rows per page; `selected` is the viewer's index.
  */
-function page({ names, perPage = 150, selected = 0, viewerOpen = true }) {
-  const st = { page: 1, clicked: [], replaced: null, names, selected, viewerDelay: 1 };
+function page({ names, perPage = 150, selected = 0, viewerOpen = true, pagerAlways = false }) {
+  const st = { page: 1, clicked: [], replaced: null, names, selected, viewerDelay: 1, scrolled: [], pageClicks: [], links: new Map() };
   const pages = Math.ceil(names.length / perPage);
   const comboEl = { id: 'x_storageViewerControl_FilesDropDownList', offsetParent: viewerOpen ? {} : null };
+  st.comboEl = comboEl;
   const pager = { get value() { return String(st.page); } };
   const btn = (delta) => ({
     click() {
+      st.pageClicks.push(delta);
       const next = st.page + delta;
       if (next >= 1 && next <= pages) setTimeout(() => { st.page = next; }, 1);
     },
@@ -37,21 +39,29 @@ function page({ names, perPage = 150, selected = 0, viewerOpen = true }) {
   globalThis.document = {
     querySelector(sel) {
       if (sel.includes('FilesDropDownList')) return comboEl;
-      if (sel.includes('tbCurrentPage')) return pages > 1 ? pager : null;
+      if (sel.includes('tbCurrentPage')) return pages > 1 || pagerAlways ? pager : null;
       if (sel.includes('bForward')) return btn(1);
       if (sel.includes('bBack')) return btn(-1);
       return null;
     },
-    querySelectorAll() {
+    querySelectorAll(sel) {
+      if (String(sel).includes('data-elar-target')) return Array.from(st.links.values()).filter((l) => l.attrs['data-elar-target']);
       const from = (st.page - 1) * perPage;
       return names.slice(from, from + perPage).map((n, k) => {
+        const key = st.page + ':' + k;
+        if (st.links.has(key)) return st.links.get(key);
         const file = n.split('\\').pop();
         // row text as on the site: number, file name, size in MB (Russian unit)
-        return { closest: () => ({ textContent: '12 ' + file + ' 3,1 МБ' }),
+        const link = { file, attrs: {}, closest: () => ({ textContent: '12 ' + file + ' 3,1 МБ' }),
+          setAttribute(a, v) { this.attrs[a] = v; },
+          removeAttribute(a) { delete this.attrs[a]; },
+          scrollIntoView() { st.scrolled.push(file); },
           click() {
             st.clicked.push(file);
             if (st.viewerDelay !== null) setTimeout(() => { st.selected = from + k; }, st.viewerDelay || 1);
           } };
+        st.links.set(key, link);
+        return link;
       });
     },
   };
@@ -79,6 +89,7 @@ function fakeDL(D) {
 }
 
 function load() {
+  delete globalThis.__elarCycle;
   new Function(CYCLE)();
   const C = globalThis.__elarCycle;
   C.timing.pollMs = 1; C.timing.pageSettleMs = 1; C.timing.pageWaitPolls = 20; C.timing.viewerWaitMs = 30;
@@ -87,7 +98,7 @@ function load() {
 
 function fresh() {
   globalThis.sessionStorage = new FakeStorage();
-  delete globalThis.ElarDL; delete globalThis.__elarDL; delete globalThis.__elarCycle;
+  delete globalThis.ElarDL; delete globalThis.__elarDL; delete globalThis.__elarCycle; delete globalThis.__elarOpeningToken;
   return globalThis.sessionStorage;
 }
 
@@ -205,12 +216,34 @@ test('resume without prepare refuses instead of starting at file 1', async () =>
   assert.equal(calls.length, 0);
 });
 
-test('reopen walks the list pages and finds the row by the saved name', async () => {
+test('reopen (default) pages to the row, scrolls and marks it, and does not click', async () => {
   // File numbers start at 1 here: viewer index 160 is named ..._0161.
   const SS = fresh(); const st = page({ names: names(201, 1), perPage: 150 });
   SS.setItem('elarOpen', JSON.stringify({ index: 160, name: STEM + '0161' }));
   const C = load();
   assert.match(C.reopen(), /searching/);
+  await C.reopenPromise;
+  assert.equal(C.openResult, 'row ready: click the magnifier of ' + STEM + '0161');
+  assert.equal(st.page, 2);
+  assert.deepEqual(st.clicked, []);                       // no script click
+  assert.deepEqual(st.scrolled, [STEM + '0161.jpg']);
+  const marked = globalThis.document.querySelectorAll('[data-elar-target]');
+  assert.deepEqual(marked.map((l) => l.file), [STEM + '0161.jpg']);
+  assert.ok(SS.getItem('elarOpening'));                   // a click is expected now
+  // Claude's real mouse click on that magnifier, then watchViewer()
+  marked[0].click();
+  assert.match(C.watchViewer(), /waiting for the viewer on file 160/);
+  await C.reopenPromise;
+  assert.equal(C.openResult, 'viewer open');
+  assert.equal(st.selected, 160);
+  assert.equal(SS.getItem('elarOpening'), null);
+});
+
+test('reopen with scriptClick clicks the row itself and waits for the viewer', async () => {
+  const SS = fresh(); const st = page({ names: names(201, 1), perPage: 150 });
+  SS.setItem('elarOpen', JSON.stringify({ index: 160, name: STEM + '0161' }));
+  const C = load();
+  C.reopen({ scriptClick: true });
   await C.reopenPromise;
   assert.equal(C.openResult, 'viewer open');
   assert.equal(st.page, 2);
@@ -243,7 +276,7 @@ test('openAtAnyPage starting on page 2 first reaches page 1, or fails clearly', 
   const q = globalThis.document.querySelector;
   globalThis.document.querySelector = (sel) => (sel.includes('bBack')
     ? { click() { setTimeout(() => { st.page = 1; }, 15); } } : q(sel));
-  assert.equal(await C.openAtAnyPage(3, { name: STEM + '0003' }), 'clicked');
+  assert.equal(await C.openAtAnyPage(3, { name: STEM + '0003', scriptClick: true }), 'clicked');
   assert.deepEqual(st.clicked, [STEM + '0003.jpg']);
 
   // page 1 never reached: no search on the wrong page
@@ -253,7 +286,7 @@ test('openAtAnyPage starting on page 2 first reaches page 1, or fails clearly', 
   C.timing.pageWaitPolls = 2;
   const q2 = globalThis.document.querySelector;
   globalThis.document.querySelector = (sel) => (sel.includes('bBack') ? { click() {} } : q2(sel));
-  assert.equal(await C.openAtAnyPage(200, { name: STEM + '0200' }), 'error: list page 1 not reached (page not reached)');
+  assert.equal(await C.openAtAnyPage(200, { name: STEM + '0200', scriptClick: true }), 'error: list page 1 not reached (page not reached)');
   assert.equal(C.openResult, 'error: list page 1 not reached (page not reached)');
   assert.deepEqual(st.clicked, []);   // file 200 is on page 2, but nothing was clicked
 });
@@ -263,7 +296,7 @@ test('reopen waits for a slow viewer once more, then gives a reason', async () =
   st.viewerDelay = 45;   // slower than one viewer wait (30), faster than two
   SS.setItem('elarOpen', JSON.stringify({ index: 2, name: STEM + '0002' }));
   let C = load();
-  C.reopen();
+  C.reopen({ scriptClick: true });
   await until(() => /slow site/.test(String(C.openResult)));
   assert.equal(C.openResult, 'waiting for the viewer: slow site, retrying');
   await C.reopenPromise;
@@ -274,9 +307,26 @@ test('reopen waits for a slow viewer once more, then gives a reason', async () =
   st.viewerDelay = null;   // the viewer never shows the file
   SS.setItem('elarOpen', JSON.stringify({ index: 2, name: STEM + '0002' }));
   C = load();
-  C.reopen();
+  C.reopen({ scriptClick: true });
   await C.reopenPromise;
   assert.equal(C.openResult, 'viewer did not appear (slow site, waited twice)');
+  assert.equal(SS.getItem('elarOpening'), null);   // no false 'page reloaded on click' after Claude's own reload
+  delete globalThis.__elarOpeningToken;
+  assert.equal(load().openResult, null);
+
+  // row ready, the real click does not open the viewer: watchViewer gives up and clears the marker too
+  SS = fresh(); st = page({ names: names(5) });
+  st.viewerDelay = null;
+  SS.setItem('elarOpen', JSON.stringify({ index: 2, name: STEM + '0002' }));
+  C = load();
+  C.reopen();
+  await C.reopenPromise;
+  assert.match(C.openResult, /^row ready/);
+  assert.ok(SS.getItem('elarOpening'));
+  C.watchViewer();
+  await C.reopenPromise;
+  assert.match(C.openResult, /^viewer did not appear/);
+  assert.equal(SS.getItem('elarOpening'), null);
 });
 
 test('prepare lets the file in progress finish (stopAfterSave) and returns at once', async () => {
@@ -361,4 +411,144 @@ test('ElarDL.start keeps errors on resume and clears a previous fatal error', as
   assert.equal(S.fatal, null);
   assert.deepEqual(globalThis.ElarDL.errors(), []);
   await S.promise;
+});
+
+test('a page reload instead of the viewer after a click is reported on the next evaluation', async () => {
+  const SS = fresh(); const st = page({ names: names(5) });
+  st.viewerDelay = null;                       // the click does not open the viewer...
+  st.comboEl.offsetParent = null;              // ...and no viewer is shown
+  let C = load();
+  assert.equal(await C.openAt(2), 'clicked');
+  assert.ok(SS.getItem('elarOpening'));
+  // re-evaluating in the same page is not a reload: no report
+  C = load();
+  assert.equal(C.openResult, null);
+  // the page reloads: window state is gone, sessionStorage stays
+  delete globalThis.__elarOpeningToken;
+  C = load();
+  assert.equal(C.openResult, 'page reloaded on click');
+  assert.deepEqual(C.reloadedOnClick, { index: 2 });
+  assert.equal(SS.getItem('elarOpening'), null);
+  assert.equal(load().openResult, null);       // reported once
+});
+
+test('no reload report when the viewer did open, or after the real-click row-ready path', async () => {
+  const SS = fresh(); const st = page({ names: names(5) });
+  let C = load();
+  await C.openAt(1);
+  await until(() => st.selected === 1);
+  assert.equal(C.viewerAt(1), true);           // viewer open: the marker is cleared
+  assert.equal(SS.getItem('elarOpening'), null);
+  delete globalThis.__elarOpeningToken;
+  assert.equal(load().openResult, null);
+  // row ready (no click yet), then the page reloads after Claude's real click
+  st.comboEl.offsetParent = null;
+  C = load();
+  assert.match(await C.openAtAnyPage(3), /^row ready/);
+  delete globalThis.__elarOpeningToken;
+  assert.equal(load().openResult, 'page reloaded on click');
+});
+
+test('waitViewer called directly sets openResult itself', async () => {
+  fresh(); const st = page({ names: names(5), selected: 2 });
+  const C = load();
+  assert.equal(await C.waitViewer(2, { name: STEM + '0002' }), 'viewer open');
+  assert.equal(C.openResult, 'viewer open');
+  st.selected = 1;
+  assert.equal(await C.waitViewer(2, { name: STEM + '0002' }), 'viewer did not appear (slow site, waited twice)');
+  assert.equal(C.openResult, 'viewer did not appear (slow site, waited twice)');
+});
+
+test('scriptClick on page 1 of a fresh multi-page list pages forward and back first', async () => {
+  fresh(); const st = page({ names: names(300), perPage: 150 });
+  const C = load();
+  assert.equal(await C.openAtAnyPage(3, { name: STEM + '0003', scriptClick: true }), 'clicked');
+  assert.deepEqual(st.pageClicks, [1, -1]);
+  assert.equal(st.page, 1);
+  assert.deepEqual(st.clicked, [STEM + '0003.jpg']);
+  // already paged in this page: no second round trip
+  st.pageClicks = []; st.clicked = [];
+  assert.equal(await C.openAtAnyPage(4, { name: STEM + '0004', scriptClick: true }), 'clicked');
+  assert.deepEqual(st.pageClicks, []);
+  // a list of one page with a pager: page 2 is not waited for
+  fresh(); const st1 = page({ names: names(100), perPage: 150, pagerAlways: true });
+  const C1 = load();
+  assert.equal(await C1.openAtAnyPage(3, { name: STEM + '0003', scriptClick: true }), 'clicked');
+  assert.deepEqual(st1.pageClicks, []);
+  assert.deepEqual(st1.clicked, [STEM + '0003.jpg']);
+  // turned off
+  fresh(); const st2 = page({ names: names(300), perPage: 150 });
+  const C2 = load();
+  C2.configure({ primeFragment: false });
+  assert.equal(await C2.openAtAnyPage(3, { name: STEM + '0003', scriptClick: true }), 'clicked');
+  assert.deepEqual(st2.pageClicks, []);
+});
+
+test('prepare refuses after a hard stop and keeps it; resume refuses until the owner cleared it', async () => {
+  let SS = fresh(); page({ names: names(5), selected: 1 });
+  fakeDL({ cfg: { level: 13, start: 0 }, done: [{ index: 0, name: 'a.jpg' }], status: 'hard-stop', hardStop: 'HTTP 429' });
+  globalThis.ElarDL.status = () => ({ status: 'hard-stop', hardStop: 'HTTP 429' });
+  let C = load();
+  assert.equal(C.prepare(), 'error: hard stop (HTTP 429)');
+  assert.equal(C.prepareResult, 'error: hard stop (HTTP 429)');
+
+  // a hard stop while prepare waits for the file in progress: no reload, the stop is kept
+  SS = fresh(); const st = page({ names: names(5), selected: 1 });
+  const D = { cfg: { level: 13, start: 0 }, done: [], status: 'running' };
+  fakeDL(D);
+  globalThis.ElarDL.status = () => ({ status: D.status, hardStop: D.hardStop || null });
+  C = load();
+  assert.match(C.prepare(), /^preparing/);
+  D.status = 'hard-stop'; D.hardStop = 'non-image responses';
+  assert.equal(await C.preparePromise, 'error: hard stop (non-image responses)');
+  assert.equal(st.replaced, null);
+  assert.equal(SS.getItem('elarHardStop'), 'non-image responses');
+
+  SS.setItem('elarLast', '0');
+  const calls = fakeDL({});
+  C = load();
+  assert.match(await C.resume(), /^refused: hard stop \(non-image responses\)/);
+  assert.equal(calls.length, 0);
+  assert.equal(await C.resume({ ownerCleared: true }), 'started');
+  assert.equal(calls[0].ownerCleared, true);
+  assert.equal(calls[0].start, 1);
+});
+
+test('configure keeps rowsPerPage, other timing overrides and first across a reload', async () => {
+  const SS = fresh(); page({ names: names(10, 1), perPage: 100 });
+  let C = load();
+  const r = C.configure({ rowsPerPage: 100, first: 1, viewerWaitMs: 50, unknown: 5 });
+  assert.equal(r.rowsPerPage, 100);
+  assert.equal(r.first, 1);
+  assert.equal('unknown' in r, false);
+  assert.deepEqual(JSON.parse(SS.getItem('elarCycleCfg')).timing, { pollMs: 1, pageSettleMs: 1, pageWaitPolls: 20, viewerWaitMs: 50, rowsPerPage: 100 });
+  // a reload: the cycle code is evaluated again
+  delete globalThis.__elarCycle;
+  new Function(CYCLE)();
+  C = globalThis.__elarCycle;
+  assert.equal(C.timing.rowsPerPage, 100);
+  assert.equal(C.timing.viewerWaitMs, 50);
+  assert.equal(C.first, 1);
+});
+
+test('prepare saves timing overrides set directly; reopen without a saved name uses first', async () => {
+  const SS = fresh(); const st = page({ names: names(10, 1), selected: 3 });
+  fakeDL({ cfg: { level: 13, start: 0 }, done: [{ index: 3, name: 'x.jpg' }] });
+  let C = load();
+  C.timing.rowsPerPage = 120;
+  C.first = 1;
+  await (C.prepare(), C.preparePromise);
+  assert.equal(JSON.parse(SS.getItem('elarCycleCfg')).timing.rowsPerPage, 120);
+  assert.equal(JSON.parse(SS.getItem('elarCycleCfg')).first, 1);
+  // no name known for the file to reopen: the number with first decides
+  SS.setItem('elarOpen', JSON.stringify({ index: 3, name: null }));
+  delete globalThis.__elarCycle;
+  new Function(CYCLE)();
+  C = globalThis.__elarCycle;
+  C.timing.pollMs = 1; C.timing.viewerWaitMs = 30;
+  st.selected = 0;
+  C.reopen({ scriptClick: true });
+  await C.reopenPromise;
+  assert.deepEqual(st.clicked, [STEM + '0004.jpg']);
+  assert.equal(C.openResult, 'viewer open');
 });

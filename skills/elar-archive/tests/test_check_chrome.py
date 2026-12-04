@@ -169,5 +169,75 @@ class Patterns(unittest.TestCase):
                          Path("/L") / "Google/Chrome/User Data/Default/Preferences")
 
 
+
+class Profiles(unittest.TestCase):
+    """--list-profiles on a synthetic Local State: folder names and display names only."""
+
+    def local_state(self):
+        return {"profile": {"last_used": "Profile 1",
+                            "info_cache": {"Default": {"name": "Person 1", "user_name": SECRET + "@example.invalid",
+                                                       "gaia_name": SECRET},
+                                           "Profile 1": {"name": "Archive work", "gaia_id": SECRET}}},
+                "os_crypt": {"encrypted_key": SECRET}, "browser": {"last_url": SECRET}}
+
+    def test_list_profiles_pure(self):
+        last, source, profiles = C.list_profiles(self.local_state())
+        self.assertEqual((last, source), ("Profile 1", "last_used"))
+        self.assertEqual(profiles, [("Default", "Person 1"), ("Profile 1", "Archive work")])
+        self.assertEqual(C.list_profiles({}), (None, "", []))
+        self.assertEqual(C.list_profiles({"profile": {"info_cache": {"X": "bad"}}}), (None, "", [("X", "")]))
+
+    def real_shape(self, active):
+        # The keys a real Local State had under "profile": no last_used.
+        return {"profile": {"info_cache": {"Default": {"name": "Person 1"}, "Profile 2": {"name": "Archive work"}},
+                            "last_active_profiles": active, "metrics": {"next_bucket_index": 3},
+                            "profile_counts_reported": "1", "profiles_order": ["Default", "Profile 2"]}}
+
+    def test_without_last_used_falls_back_to_last_active_profiles(self):
+        self.assertEqual(C.list_profiles(self.real_shape(["Profile 2", "Default"]))[:2], ("Profile 2", "last_active_profiles"))
+        self.assertEqual(C.list_profiles(self.real_shape([]))[:2], (None, ""))
+        self.assertEqual(C.list_profiles(self.real_shape("bad"))[:2], (None, ""))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "Local State")
+            for active, line in ((["Profile 2"], "last_used: Profile 2 (from last_active_profiles)"),
+                                 ([], "last_used: unknown")):
+                p.write_text(json.dumps(self.real_shape(active)), encoding="utf-8")
+                r = subprocess.run([sys.executable, "-I", SCRIPT, "--list-profiles", "--local-state", str(p)],
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.splitlines()[0], line)
+                self.assertEqual(r.stdout.splitlines()[1:], ["profile: Default | name: Person 1",
+                                                             "profile: Profile 2 | name: Archive work"])
+
+    def test_cli_prints_only_folders_and_names_and_never_writes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "Local State")
+            p.write_text(json.dumps(self.local_state()), encoding="utf-8")
+            before = (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+            r = subprocess.run([sys.executable, "-I", SCRIPT, "--list-profiles", "--local-state", str(p)],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(before, (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["last_used: Profile 1", "profile: Default | name: Person 1",
+                                                 "profile: Profile 1 | name: Archive work"])
+        self.assertNotIn(SECRET, r.stdout + r.stderr)
+
+    def test_cli_missing_or_bad_local_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-I", SCRIPT, "--list-profiles", "--local-state", str(Path(d, "nope"))],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 2)
+            bad = Path(d, "Local State")
+            bad.write_text("{not json", encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", SCRIPT, "--list-profiles", "--local-state", str(bad)],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 2)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_data_dir(self):
+        home = Path("/h")
+        self.assertEqual(C.chrome_data_dir("darwin", home, {}), home / "Library/Application Support/Google/Chrome")
+
+
 if __name__ == "__main__":
     unittest.main()

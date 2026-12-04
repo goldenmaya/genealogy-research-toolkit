@@ -14,10 +14,21 @@ Nothing else from the file is printed: Preferences holds personal data
 (accounts, history-related settings, site lists). The file is opened
 read-only and never written.
 
-Chrome rewrites Preferences itself, a few seconds after a setting changes, so
-the check reflects the last saved state. Re-run it a few seconds after the
-owner changed a setting. Settings imposed by an administrator policy are not
-in this file and are not seen by this check.
+Chrome rewrites Preferences itself some time after a setting changes (observed:
+up to about 10 to 15 s), so the check reflects the last saved state. Wait 10 to
+15 s after the owner changed a setting before re-running it. Settings imposed
+by an administrator policy are not in this file and are not seen by this check.
+
+--list-profiles reads Chrome's `Local State` file (next to the profile folders)
+read-only and prints only the folder of the profile used last and, per profile
+folder, the profile's display name (the `name` field of `profile.info_cache`),
+so the name the owner sees in Chrome can be mapped to the folder for --profile.
+The last used folder comes from `profile.last_used`; a real Local State may not
+have that key (observed: only info_cache, last_active_profiles, metrics,
+profile_counts_reported and profiles_order), so the first entry of
+`profile.last_active_profiles` is used instead, labelled "(from
+last_active_profiles)"; with neither, "unknown" is printed. Nothing else from
+that file is printed.
 
 Default locations of the file (profile "Default", override with --profile or
 give the file directly with --prefs):
@@ -25,12 +36,13 @@ give the file directly with --prefs):
   Windows %LOCALAPPDATA%\\Google\\Chrome\\User Data\\<profile>\\Preferences
   Linux   ~/.config/google-chrome/<profile>/Preferences
 
-Exit codes: 0 ready, 1 something to fix (listed under "to fix"),
-2 Preferences not found, unreadable or not valid JSON, or a bad --site
-(no host, invalid port).
+Exit codes: 0 ready (or the profile list printed), 1 something to fix (listed
+under "to fix"), 2 Preferences / Local State not found, unreadable or not valid
+JSON, or a bad --site (no host, invalid port).
 
 Example:
   python3 -I elar_check_chrome.py --site https://archive.example.org
+  python3 -I elar_check_chrome.py --list-profiles
 """
 from __future__ import annotations
 
@@ -45,20 +57,23 @@ SETTING_NAMES = {1: "allowed", 2: "blocked", 3: "ask"}
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def default_prefs_path(profile: str = "Default", platform: str | None = None,
-                       home: Path | None = None, env: dict | None = None) -> Path:
-    """Path of a Chrome profile's Preferences file for the given platform."""
+def chrome_data_dir(platform: str | None = None, home: Path | None = None, env: dict | None = None) -> Path:
+    """Chrome's user data folder (holds the profile folders and `Local State`)."""
     platform = platform or sys.platform
     home = home if home is not None else Path.home()
     env = env if env is not None else os.environ
     if platform == "darwin":
-        base = home / "Library" / "Application Support" / "Google" / "Chrome"
-    elif platform.startswith("win"):
+        return home / "Library" / "Application Support" / "Google" / "Chrome"
+    if platform.startswith("win"):
         local = env.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
-        base = Path(local) / "Google" / "Chrome" / "User Data"
-    else:
-        base = home / ".config" / "google-chrome"
-    return base / profile / "Preferences"
+        return Path(local) / "Google" / "Chrome" / "User Data"
+    return home / ".config" / "google-chrome"
+
+
+def default_prefs_path(profile: str = "Default", platform: str | None = None,
+                       home: Path | None = None, env: dict | None = None) -> Path:
+    """Path of a Chrome profile's Preferences file for the given platform."""
+    return chrome_data_dir(platform, home, env) / profile / "Preferences"
 
 
 def parse_site(site: str) -> tuple[str, str, int]:
@@ -159,6 +174,31 @@ def download_settings(prefs: dict, home: Path | None = None) -> tuple[object, st
     return prompt, "default", home / "Downloads"
 
 
+def list_profiles(local_state: dict) -> tuple[object, str, list[tuple[str, str]]]:
+    """(last used folder or None, where it came from, [(folder, display name), ...]) from Local State.
+
+    The last used folder is profile.last_used, else the first string in
+    profile.last_active_profiles (source "last_active_profiles"), else None
+    (source ""). Nothing else is read.
+    """
+    prof = local_state.get("profile") if isinstance(local_state.get("profile"), dict) else {}
+    last = prof.get("last_used") if isinstance(prof.get("last_used"), str) and prof.get("last_used") else None
+    source = "last_used" if last else ""
+    if last is None:
+        active = prof.get("last_active_profiles")
+        if isinstance(active, list):
+            first = next((a for a in active if isinstance(a, str) and a), None)
+            if first:
+                last, source = first, "last_active_profiles"
+    cache = prof.get("info_cache") if isinstance(prof.get("info_cache"), dict) else {}
+    out = []
+    for folder in sorted(cache):
+        info = cache[folder]
+        name = info.get("name") if isinstance(info, dict) and isinstance(info.get("name"), str) else ""
+        out.append((str(folder), name))
+    return last, source, out
+
+
 def load_prefs(path: Path) -> dict:
     with open(path, "r", encoding="utf-8") as f:  # read-only
         data = json.load(f)
@@ -172,7 +212,32 @@ def main(argv=None) -> int:
     ap.add_argument("--profile", default="Default", help='Chrome profile folder name (default "Default", e.g. "Profile 1")')
     ap.add_argument("--prefs", help="path to a Preferences file (overrides --profile)")
     ap.add_argument("--site", help="archive site origin or host, e.g. https://archive.example.org")
+    ap.add_argument("--list-profiles", action="store_true",
+                    help="print only the profile folders with their display names and the last used folder "
+                         "(from Chrome's Local State), then exit")
+    ap.add_argument("--local-state", help="path to a Local State file (with --list-profiles; default: Chrome's)")
     a = ap.parse_args(argv)
+
+    if a.list_profiles:
+        ls_path = Path(os.path.expanduser(a.local_state)) if a.local_state else chrome_data_dir() / "Local State"
+        try:
+            data = load_prefs(ls_path)
+        except FileNotFoundError:
+            print("error: Chrome Local State file not found (is Chrome installed for this user?)")
+            return 2
+        except (OSError, ValueError, UnicodeDecodeError) as e:
+            print(f"error: cannot read Chrome Local State ({type(e).__name__})")
+            return 2
+        last, source, profiles = list_profiles(data)
+        if last is None:
+            print("last_used: unknown")
+        else:
+            print(f"last_used: {last}" + (" (from last_active_profiles)" if source == "last_active_profiles" else ""))
+        for folder, name in profiles:
+            print(f"profile: {folder} | name: {name}")
+        if not profiles:
+            print("profiles: none listed")
+        return 0
 
     path = Path(os.path.expanduser(a.prefs)) if a.prefs else default_prefs_path(a.profile)
     try:

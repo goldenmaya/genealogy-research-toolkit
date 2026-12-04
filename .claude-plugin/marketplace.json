@@ -11,7 +11,7 @@
       "name": "genealogy-research-toolkit",
       "source": "./",
       "description": "A toolkit for genealogical research with Claude Code: evidence-grade reading of handwritten archival scans, a careful Yandex Archive scan downloader, and an in-page downloader for ELAR archive portals.",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "license": "MIT",
       "homepage": "https://github.com/goldenmaya/genealogy-research-toolkit",
       "repository": "https://github.com/goldenmaya/genealogy-research-toolkit",

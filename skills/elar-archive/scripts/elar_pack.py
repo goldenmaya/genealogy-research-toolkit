@@ -17,6 +17,15 @@ browser's normal download, so the files land in the user's download folder
      broken or below --min-long / --min-side is replaced by a good new download
      of the same index; a valid file there is kept unless --overwrite is given,
      and the new downloads skipped that way are reported as skipped_existing;
+     with --overwrite a candidate identical to the file in the case folder
+     (same SHA-256) or older than it is never installed;
+     after an index is settled in this pack (a new file installed, or with
+     --overwrite the file in the case folder kept), the other copies of it in
+     the download folder (older browser duplicates, stale or broken copies) are
+     moved into <downloads>/_duplicates/ so that no later run can pick them;
+     the broken ones among them are listed as invalid_set_aside; the downloads
+     of an index in skipped_existing stay where they are, for a later
+     --overwrite;
   4. reports which indices are missing, invalid or unexpected;
   5. writes manifest.json (source, case title, declared and received counts,
      zoom level, per-file size, bytes and SHA-256, UTC time).
@@ -27,7 +36,7 @@ files, 2 argument or file system error (reported in one line, no traceback).
 Example:
   python3 elar_pack.py --downloads "<Chrome's download folder>" --stem "ABC_" --count 201 \
       --dest "~/Documents/Archive/<case title>" --title "<case title>" \
-      --source "<URL of the case's file list>" --level 13 --min-long 4000
+      --source "<URL of the case's file list>" --level 13 --min-long 6000
 """
 from __future__ import annotations
 
@@ -186,6 +195,26 @@ def _place(src: Path, target: Path) -> None:
     os.replace(tmp, target)
 
 
+DUPLICATES_DIR = "_duplicates"
+
+
+def _set_aside(p: Path, downloads: Path) -> str:
+    """Move a download-folder copy that must not be used into <downloads>/_duplicates/.
+
+    Never overwrites: a name already taken there gets " (dup k)" before the extension.
+    Returns the name under _duplicates/.
+    """
+    d = downloads / DUPLICATES_DIR
+    d.mkdir(exist_ok=True)
+    target = d / p.name
+    k = 1
+    while target.exists():
+        target = d / f"{p.stem} (dup {k}){p.suffix}"
+        k += 1
+    shutil.move(str(p), str(target))
+    return target.name
+
+
 def pack(downloads: Path, dest: Path, stem: str, count: int, *, first: int = 0, pad: int = 4,
          source: str = "", title: str = "", level=None, min_side: int = 0, min_long: int = 0,
          dry_run: bool = False, overwrite: bool = False) -> dict:
@@ -196,6 +225,9 @@ def pack(downloads: Path, dest: Path, stem: str, count: int, *, first: int = 0, 
     moved: dict[int, dict] = {}
     bad_dest: set[int] = set()   # indices whose file in dest is broken or too small
     skipped: list[int] = []      # valid downloads not used: a valid file is already in dest (no --overwrite)
+    set_aside: list[str] = []    # copies moved into <downloads>/_duplicates/
+    stale: list[int] = []        # --overwrite: a valid copy skipped as identical to or older than the dest file
+    invalid_aside: list[dict] = []   # broken or too-small download copies of an index settled with a good file
 
     # Files already in the destination count as received (re-runs, top-ups),
     # under the same checks as new downloads.
@@ -219,6 +251,17 @@ def pack(downloads: Path, dest: Path, stem: str, count: int, *, first: int = 0, 
         if idx in moved and not overwrite:
             skipped.append(idx)
             continue
+        existing = moved.get(idx)           # a valid file already in the case folder (only with --overwrite here)
+        existing_mtime = None
+        if existing is not None:
+            try:
+                existing_mtime = (dest / existing["name"]).stat().st_mtime
+            except OSError:
+                existing_mtime = None
+        placed = None                       # path of the candidate installed for this index
+        settled = existing is not None      # the index has a good file: leftover copies are set aside
+        skipped_valid = False               # a valid candidate was skipped as identical or older (--overwrite)
+        cand_invalid: list[dict] = []       # broken or too-small candidates of this index
         # Newest valid candidate wins (browser duplicates carry " (k)").
         for dup, p in sorted(cands, key=lambda c: (c[1].stat().st_mtime, c[0]), reverse=True):
             try:
@@ -227,8 +270,16 @@ def pack(downloads: Path, dest: Path, stem: str, count: int, *, first: int = 0, 
             except (ValueError, OSError) as e:
                 info, reason = None, str(e) or type(e).__name__
             if reason:
-                invalid.append({"index": idx, "name": p.name, "error": reason, "where": "downloads"})
+                cand_invalid.append({"index": idx, "name": p.name, "error": reason, "where": "downloads"})
                 continue
+            if existing is not None:
+                # --overwrite never installs the same bytes again or a copy older than the file in the case folder.
+                if info["sha256"] == existing["sha256"]:
+                    skipped_valid = True
+                    continue
+                if existing_mtime is not None and p.stat().st_mtime < existing_mtime:
+                    skipped_valid = True
+                    continue
             target_name = sanitize_name(f"{stem}{idx:0{pad}d}.jpg")
             target = dest / target_name
             if not dry_run:
@@ -245,15 +296,35 @@ def pack(downloads: Path, dest: Path, stem: str, count: int, *, first: int = 0, 
                                     "error": f"cannot move into the case folder: {e.strerror or e}"})
                     break
             moved[idx] = {"index": idx, "name": target_name, **info}
+            placed, settled = p, True
             break
+        if existing is not None and placed is None and skipped_valid:
+            stale.append(idx)
+        # Broken candidates: a problem only while the index has no good file.
+        (invalid_aside if settled else invalid).extend(cand_invalid)
+        # The other copies of a settled index must never be picked by a later run.
+        if settled and not dry_run:
+            for _, p in cands:
+                if p != placed and p.exists():
+                    try:
+                        set_aside.append(_set_aside(p, downloads))
+                    except OSError as e:
+                        invalid.append({"index": idx, "name": p.name, "where": "downloads",
+                                        "error": f"cannot move aside into {DUPLICATES_DIR}/: {e.strerror or e}"})
 
-    # An invalid candidate is no longer a problem once a good copy exists.
-    invalid = [i for i in invalid if i["index"] not in moved]
+    # A broken file in the case folder is no longer a problem once a good download replaced it.
+    invalid = [i for i in invalid if not (i["where"] == "dest" and i["index"] in moved)]
     comp = completeness(moved.keys(), count, first)
     files = [moved[i] for i in sorted(moved)]
     manifest = build_manifest(source=source, title=title, level=level, declared=count, files=files,
                               missing=comp["missing"], invalid=invalid)
     manifest["skipped_existing"] = skipped
+    if set_aside:
+        manifest["duplicates_set_aside"] = sorted(set_aside)
+    if stale:
+        manifest["overwrite_skipped_stale"] = stale
+    if invalid_aside:
+        manifest["invalid_set_aside"] = invalid_aside
     if comp["unexpected"]:
         manifest["unexpected_indices"] = comp["unexpected"]
     if not dry_run:
@@ -291,7 +362,8 @@ def main(argv=None) -> int:
                          "so one value fits single pages and spreads)")
     ap.add_argument("--dry-run", action="store_true", help="report only: create, move and write nothing")
     ap.add_argument("--overwrite", action="store_true",
-                    help="replace valid files already in the case folder with new downloads")
+                    help="replace valid files already in the case folder with new downloads (never with a copy "
+                         "identical to or older than the file there)")
     a = ap.parse_args(argv)
     if a.count <= 0:
         ap.error("--count must be positive")
@@ -308,11 +380,13 @@ def main(argv=None) -> int:
         print(f"error: {e.strerror or type(e).__name__}: {e.filename or ''}", file=sys.stderr)
         return 2
     keys = ("declared_files", "received_files", "complete", "missing_indices", "pixel_sizes", "total_bytes",
-            "skipped_existing", "unexpected_indices")
+            "skipped_existing", "unexpected_indices", "duplicates_set_aside", "overwrite_skipped_stale",
+            "invalid_set_aside")
     print(json.dumps({k: m[k] for k in keys if k in m}, ensure_ascii=False))
     if m["skipped_existing"]:
         print("note: skipped_existing lists new downloads not used because a valid file is already in the case "
-              "folder; after re-downloading files on purpose, pack again with --overwrite")
+              "folder; they stay in the download folder; after re-downloading files on purpose, pack again with "
+              "--overwrite")
     if m["invalid"]:
         print(json.dumps({"invalid": m["invalid"]}, ensure_ascii=False))
     print(f"dest: {dest}")

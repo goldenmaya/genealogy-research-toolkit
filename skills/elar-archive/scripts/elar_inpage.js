@@ -7,9 +7,14 @@
  *   ElarDL.start({ level: 13 });   // background promise, returns immediately
  *   ElarDL.status();               // numbers and statuses only
  *   ElarDL.stopAfterSave();        // finish the file in progress, then stop (use this)
- *   ElarDL.stop();                 // stop now; a file switch in progress is abandoned
+ *   ElarDL.stop();                 // stop at the next check; a file switch in progress is abandoned
  *   ElarDL.probeLevels({ levels: [12, 13, 14] });  // native level probe (not awaited)
  *   ElarDL.probeResult();          // poll: null, { status: 'probing' } or the result
+ *
+ * After a hard stop (HTTP 401/403/429, an HTML page instead of an image) start()
+ * refuses until the owner has decided; then start({ ..., ownerCleared: true }).
+ * The hard stop is also kept in sessionStorage (elarHardStop), so a reload does
+ * not clear it.
  *
  * The page must be the storage file list of one case with the file viewer
  * (Seadragon / Deep Zoom) open, under the user's own signed-in session.
@@ -163,19 +168,46 @@
     },
 
     /**
-     * Suggested native level from probe scores [{ level, score }]: the highest
-     * level whose score is at least `threshold` (default 1.0, between the
-     * upscale floor of about 0.7 and the 1.3 or more of a level with real
-     * detail measured on the first site tested). `ambiguous` is true when a
-     * score lies near the threshold (0.8 to 1.25 times it): then compare more
-     * levels or look at the tiles before deciding. null when no level passes.
+     * Suggested native level from probe scores [{ level, score, tiles?, note? }]:
+     * the highest level whose score (the best of its tiles) is at least
+     * `threshold` (default 1.0, between the upscale floor of about 0.7 and the
+     * 1.3 or more of a level with real detail measured on the first site tested).
+     * null when no level passes. With a suggestion, `ambiguous` is true when
+     *   - the suggested level's score is near the threshold (under 1.25 times it), or
+     *   - the level directly above the suggested one was not shown to be an
+     *     upscale: it was not probed, or its score is not under 0.8 times the
+     *     threshold (a level above the pyramid's top counts as shown).
+     * Without one, it is true when a score lies between 0.8 times the threshold
+     * and the threshold. Tiles of one level that disagree do not count: on the
+     * live site the side tiles of the native level fell on paper margins and
+     * scored under the threshold while the middle tile scored 1.78.
+     * When ambiguous, probe more levels or another file before deciding.
      */
     suggestNative(scores, threshold) {
       const thr = threshold == null ? 1.0 : threshold;
       const ok = scores.filter((s) => Number.isFinite(s.score));
       const pass = ok.filter((s) => s.score >= thr).map((s) => s.level);
-      const ambiguous = ok.some((s) => s.score >= 0.8 * thr && s.score <= 1.25 * thr);
-      return { suggestedNative: pass.length ? Math.max.apply(null, pass) : null, threshold: thr, ambiguous };
+      const suggested = pass.length ? Math.max.apply(null, pass) : null;
+      let ambiguous;
+      if (suggested == null) {
+        ambiguous = ok.some((s) => s.score >= 0.8 * thr && s.score < thr);
+      } else {
+        const own = ok.find((s) => s.level === suggested);
+        const above = scores.find((s) => s.level === suggested + 1);
+        const shown = !!above && (above.note === 'above the top level' || (Number.isFinite(above.score) && above.score < 0.8 * thr));
+        ambiguous = own.score < 1.25 * thr || !shown;
+      }
+      return { suggestedNative: suggested, threshold: thr, ambiguous };
+    },
+
+    /** Tile columns to probe on a level: at 1/4, 1/2 and 3/4 of the width, without repeats. */
+    probeColumns(lw, tileSize, cols) {
+      const xs = [];
+      for (const f of [0.25, 0.5, 0.75]) {
+        const x = Math.min(cols - 1, Math.floor((lw * f) / tileSize));
+        if (xs.indexOf(x) === -1) xs.push(x);
+      }
+      return xs;
     },
 
     /** Indices start..end inclusive, clamped to [0, count-1]. */
@@ -206,7 +238,7 @@
     pad: 4,
     quality: 0.95,        // JPEG quality of the stitched image
     tileRetries: 3,
-    tileTimeoutMs: 120000,   // one tile request (tiles mode, level probe)
+    tileTimeoutMs: 300000,   // one tile request (tiles mode, level probe); as slow as a file render in slow periods
     singleTimeoutMs: 300000, // whole level image; render up to about 167 s observed in slow periods
     navTimeoutMs: 300000,    // one file switch; up to about 190 s observed in slow periods
                              // (an expired wait is logged 'slow site, retrying' and waited once more)
@@ -214,9 +246,13 @@
     settleMs: 500,        // pause before re-checking that the viewer stayed on the file
     download: true,       // false = stitch and measure only
     nonImageFiles: 2,     // hard stop after this many files in a row failed with non-JPEG data
+    failedFilesStop: 3,   // stop (status 'stopped', stopReason) after this many files in a row failed:
+                          //   a long server outage; Claude pauses and resumes with the reload cycle
+    maxWalk: 10,          // refuse a file switch that needs more "next"/"previous" presses than this
     pollMs: 500,          // poll interval while waiting for a file switch
     retryBaseMs: 2000,    // back-off before a request retry: retryBaseMs * 2^attempt
     failPauseMs: 5000,    // pause after a failed attempt on a file
+    seedWaitMs: 5000,     // wait for the file id of the file already shown (no switch needed)
   };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -226,6 +262,12 @@
     const el = $id('FilesDropDownList');
     if (!el || typeof root.ASPxClientControl === 'undefined') return null;
     return root.ASPxClientControl.GetControlCollection().Get(el.id) || null;
+  }
+
+  /** The viewer's file box exists and is shown (offsetParent is null when it or the dialog is hidden). */
+  function viewerVisible() {
+    const el = $id('FilesDropDownList');
+    return !!(el && el.offsetParent && combo());
   }
 
   function viewerSource() {
@@ -271,6 +313,16 @@
     if (S.log.length > 200) S.log.shift();
   }
 
+  /** Hard stop for the whole run; also kept in sessionStorage so a reload does not clear it. */
+  function setHardStop(reason) {
+    S.hardStop = reason;
+    try { if (root.sessionStorage) root.sessionStorage.setItem('elarHardStop', reason); } catch (e) { /* storage blocked */ }
+  }
+
+  function savedHardStop() {
+    try { return root.sessionStorage ? root.sessionStorage.getItem('elarHardStop') : null; } catch (e) { return null; }
+  }
+
   /**
    * Newest file id the viewer itself requested tiles for (an <img> entry in
    * resource timing) since `sinceMs` (performance.now() time), or null.
@@ -306,14 +358,23 @@
       const seenFor = S.seenIds.get(id);
       return seenFor === undefined || seenFor === expectIdx;
     };
+    if (!viewerVisible()) throw new Error('viewer closed before the file switch');
     performance.setResourceTimingBufferSize(Math.max(5000, performance.getEntriesByType('resource').length + 1000));
     const clickAt = performance.now();
     $id(btnName).click();
     const t0 = Date.now();
     let extended = false;
+    let hidden = 0;
     for (;;) {
       await sleep(S.cfg.pollMs);
       if (S.stop) throw new Error('stopped');
+      // The viewer closed (for example with its own close button): the file box is gone or
+      // hidden while the combo object may still answer. Three polls in a row, not one, so that a
+      // short re-render during the switch does not count; then stop within seconds, not after
+      // the whole navigation wait.
+      if (!viewerVisible()) {
+        if (++hidden >= 3) throw new Error('viewer closed during the file switch');
+      } else hidden = 0;
       const c = combo();
       if (c && c.GetSelectedIndex() === expectIdx) {
         const fromSource = currentSourceId();
@@ -325,6 +386,7 @@
           if (c2 && c2.GetSelectedIndex() === expectIdx) {
             S.seenIds.set(id, expectIdx);
             S.fileId = id;
+            S.fileIdx = expectIdx;
             S.idVia = id === fromSource ? 'source' : 'img';
             return;
           }
@@ -346,20 +408,66 @@
   }
 
   /**
+   * id of the file already shown at index `idx` without a switch: the tile
+   * source, else the newest tile the viewer requested, read twice a settle
+   * pause apart and only while the combo box stays on idx. An id seen in this
+   * run for another index is not accepted. Waits up to seedWaitMs; null when
+   * nothing reliable was found.
+   */
+  async function seedShown(idx) {
+    const t0 = Date.now();
+    const okFor = (id) => !!id && (S.seenIds.get(id) === undefined || S.seenIds.get(id) === idx);
+    for (;;) {
+      const c = combo();
+      if (!c || c.GetSelectedIndex() !== idx) return null;
+      const id = currentSourceId() || newestViewerImgId(0);
+      if (okFor(id)) {
+        await sleep(S.cfg.settleMs);
+        const c2 = combo();
+        const again = currentSourceId() || newestViewerImgId(0);
+        if (c2 && c2.GetSelectedIndex() === idx && again === id) {
+          S.seenIds.set(id, idx);
+          S.fileId = id; S.fileIdx = idx; S.idVia = 'shown';
+          return id;
+        }
+      }
+      if (Date.now() - t0 > S.cfg.seedWaitMs) return null;
+      await sleep(S.cfg.pollMs);
+    }
+  }
+
+  /**
    * Bring file `target` into the viewer and learn its tile id from the
    * viewer's own requests. `reload` forces a round trip through a neighbour
-   * so that the server-side "current file" is set again.
+   * so that the server-side "current file" is set again. When the viewer
+   * already shows `target` and its id is not known yet, the id is read from
+   * the viewer itself (no switch); only if that fails is a round trip made.
+   * A one-file case has no neighbour: its id is always read from the viewer.
+   * A target more than cfg.maxWalk presses of "next"/"previous" away is refused
+   * (error with `fatal: true`): every press is a slow server callback, so the
+   * viewer is opened on that file from the list instead (openAtAnyPage).
    */
   async function navigateTo(target, reload) {
     const cb = combo();
     if (!cb) throw new Error('viewer combo not found (is the file viewer open?)');
     const last = cb.GetItemCount() - 1;
     let cur = cb.GetSelectedIndex();
-    if (cur === target && S.fileId && !reload) return;
+    const maxWalk = S.cfg && S.cfg.maxWalk != null ? S.cfg.maxWalk : DEFAULTS.maxWalk;
+    const presses = target === 0 || target === last ? 1 : Math.abs(target - cur);
+    if (cur !== target && presses > maxWalk) {
+      const err = new Error('long walk refused: file ' + target + ' is ' + presses + ' presses of "next"/"previous" away from file '
+        + cur + ' (more than ' + maxWalk + '); open the viewer on file ' + target + ' from the list (__elarCycle.openAtAnyPage)');
+      err.fatal = true;
+      throw err;
+    }
+    if (cur === target && S.fileId && S.fileIdx === target && !reload) return;
+    if (cur === target && (!reload || last === 0)) {
+      if (await seedShown(target)) return;
+    }
     if (cur === target) {                         // id unknown or reload: leave and come back
       if (target < last) { await step('ForwardBtn', target + 1); cur = target + 1; }
       else if (target > 0) { await step('BackBtn', target - 1); cur = target - 1; }
-      else throw new Error('single-file case: reopen the viewer to refresh it');
+      else throw new Error('one-file case: the file id could not be read from the viewer; reopen the viewer');
     }
     while (cur !== target) {
       if (S.stop) throw new Error('stopped');
@@ -372,10 +480,12 @@
 
   /**
    * One tile request with retries. HTTP 401/403/429 and an HTML document
-   * instead of an image (a sign-in page, a captcha or an access message served
-   * with HTTP 200) are hard stops for the whole run. Other non-JPEG data (the
-   * site's short text error) is retried; the error thrown after the last retry
-   * carries `nonImage: true` so that run() can count such files.
+   * instead of an image with a 2xx status (a sign-in page, a captcha or an
+   * access message served with HTTP 200) are hard stops for the whole run.
+   * An HTML body with another status (a 500/502/503/504 gateway page) is
+   * retried like any other server error. Other non-JPEG data (the site's short
+   * text error) is retried; the error thrown after the last retry carries
+   * `nonImage: true` so that run() can count such files.
    */
   async function fetchTile(url, timeoutMs) {
     let lastErr = '';
@@ -385,7 +495,7 @@
       try {
         const r = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs || S.cfg.tileTimeoutMs) });
         if (r.status === 401 || r.status === 403 || r.status === 429) {
-          S.hardStop = 'HTTP ' + r.status;
+          setHardStop('HTTP ' + r.status);
           throw new Error('hard stop: HTTP ' + r.status);
         }
         const buf = new Uint8Array(await r.arrayBuffer());
@@ -395,8 +505,8 @@
           // Only the kind, the content type and the length: never the body or the URL.
           S.lastNonImage = { kind, contentType: String(ct).split(';')[0].slice(0, 40), bytes: buf.length, http: r.status };
         }
-        if (kind === 'html') {
-          S.hardStop = 'non-image responses';
+        if (kind === 'html' && r.ok) {
+          setHardStop('non-image responses');
           throw new Error('hard stop: an HTML page instead of an image (sign-in, captcha or access message?)');
         }
         const size = ElarCore.jpegSize(buf);
@@ -425,8 +535,8 @@
     if (t && t.unref) t.unref();   // Node tests only; a browser returns a number
   }
 
-  /** One request for the whole level image; the server's JPEG is saved as is. */
   /**
+   * One request for the whole level image; the server's JPEG is saved as is.
    * The tile source may still describe the previous file (it lags behind the
    * switch), so only the long side is checked: ELAR normalizes every file's
    * long side to the same declared value, so the level's long side is known.
@@ -562,20 +672,32 @@
           S.done.push(r);
           S.errors = S.errors.filter((e) => e.index !== i);   // an earlier failure of this file is resolved
           S.nonImageFails = 0;
+          S.failedFiles = 0;
           ok = true;
           log('saved ' + i + ' ' + r.width + 'x' + r.height + ' nav ' + r.navSeconds + 's fetch ' + r.renderSeconds + 's');
         } catch (e) {
           const msg = String((e && e.message) || e);
           log('file ' + i + ' attempt ' + a + ': ' + msg);
           if (S.stop || S.hardStop) return;
+          if (e && e.fatal) throw e;   // for example a long walk: retrying cannot help
+          // The viewer was closed (its file box is gone or hidden, or the page changed): every
+          // further attempt would fail at once.
+          if (!viewerVisible()) { log('viewer closed: run stopped'); throw new Error('viewer closed'); }
           nonImage = !!(e && e.nonImage);
           if (a === S.cfg.pageAttempts) {
             S.errors = S.errors.filter((x) => x.index !== i);
             S.errors.push({ index: i, error: msg });
             S.nonImageFails = nonImage ? (S.nonImageFails || 0) + 1 : 0;
             if (S.nonImageFails >= S.cfg.nonImageFiles) {
-              S.hardStop = 'non-image responses';
+              setHardStop('non-image responses');
               log('hard stop: ' + S.nonImageFails + ' files in a row failed with non-image data');
+              return;
+            }
+            S.failedFiles = (S.failedFiles || 0) + 1;
+            if (S.cfg.failedFilesStop && S.failedFiles >= S.cfg.failedFilesStop) {
+              // A long outage (HTTP 5xx, timeouts): stop instead of failing file after file.
+              S.stopReason = 'server errors, pause and retry later';
+              log('stopped: ' + S.failedFiles + ' files in a row failed (' + S.stopReason + ')');
               return;
             }
           } else {
@@ -611,11 +733,15 @@
   }
 
   /**
-   * Native level probe: one tile (the viewer's tile size, 800 px on the sites
-   * tested) at the same relative place (the middle of the image) per level,
-   * scored by roundTripScore. With `index`, the viewer is first moved to that
-   * file. Returns only { levels: [{ level, score, w, h }], suggestedNative,
-   * threshold, ambiguous } (no ids or URLs). Refuses while a run is going.
+   * Native level probe: up to three tiles (the viewer's tile size, 800 px on
+   * the sites tested) per level, at 1/4, 1/2 and 3/4 of the width and the
+   * middle of the height, fetched in parallel and each scored by
+   * roundTripScore; the level's score is the best tile (a single tile may fall
+   * on blank paper or the gutter). With
+   * `index`, the viewer is first moved to that file. Returns only
+   * { levels: [{ level, score, tiles, w, h }], suggestedNative, threshold,
+   * ambiguous } (no ids or URLs); a level above the pyramid's top is listed
+   * with score null and note 'above the top level'. Refuses while a run is going.
    */
   async function probe(opts) {
     const o = opts || {};
@@ -626,13 +752,9 @@
     S.stop = false;
     const cb = combo();
     if (!cb) throw new Error('viewer combo not found (is the file viewer open?)');
-    let fileId;
-    if (o.index != null && (cb.GetSelectedIndex() !== o.index || !S.fileId)) {
-      await navigateTo(o.index, false);
-      fileId = S.fileId;
-    } else {
-      fileId = o.index != null ? S.fileId : currentSourceId();
-    }
+    const idx = o.index != null ? o.index : cb.GetSelectedIndex();
+    await navigateTo(idx, false);
+    const fileId = S.fileId;
     if (!fileId) throw new Error('file shown in the viewer not known yet');
     const src = viewerSource();
     if (!src) throw new Error('viewer source not available');
@@ -642,11 +764,19 @@
       const lw = ElarCore.levelSize(src.width, src.maxLevel, level);
       const lh = ElarCore.levelSize(src.height, src.maxLevel, level);
       const g = ElarCore.grid(lw, lh, src.tileSize);
-      const x = Math.min(g.cols - 1, Math.floor(lw / 2 / src.tileSize));
       const y = Math.min(g.rows - 1, Math.floor(lh / 2 / src.tileSize));
-      const t = await fetchTile(tileUrl(fileId, level, x, y, src.tileSize, src.overlap));
-      const r = await roundTripScore(t.buf);
-      out.push({ level, score: Math.round(r.score * 100) / 100, w: r.w, h: r.h });
+      const tiles = [];
+      let w = 0, h = 0;
+      // The (up to three) tiles of one level are fetched in parallel: one after another took
+      // 92 s on the live site in a slow period; the scoring stays sequential.
+      const got = await Promise.all(ElarCore.probeColumns(lw, src.tileSize, g.cols)
+        .map((x) => fetchTile(tileUrl(fileId, level, x, y, src.tileSize, src.overlap))));
+      for (const t of got) {
+        const r = await roundTripScore(t.buf);
+        tiles.push(Math.round(r.score * 100) / 100);
+        if (!w) { w = r.w; h = r.h; }
+      }
+      out.push({ level, score: Math.max.apply(null, tiles), tiles, w, h });
     }
     return Object.assign({ levels: out }, ElarCore.suggestNative(out, o.threshold));
   }
@@ -655,7 +785,16 @@
     start(opts) {
       if (S.status === 'running') return 'already running';
       if (S.probing) return 'level probe running';
+      const held = S.hardStop || savedHardStop();
+      if (held && !(opts && opts.ownerCleared)) {
+        return 'refused: hard stop (' + held + '); the owner decides first, then start({ ..., ownerCleared: true })';
+      }
+      if (held) {
+        try { if (root.sessionStorage) root.sessionStorage.removeItem('elarHardStop'); } catch (e) { /* storage blocked */ }
+        log('hard stop (' + held + ') cleared by the owner');
+      }
       S.cfg = Object.assign({}, DEFAULTS, opts || {});
+      delete S.cfg.ownerCleared;
       const resume = !!(opts && opts.resume);
       // First file of the whole run, for status().total: kept across resumes.
       if (S.cfg.runStart == null) S.cfg.runStart = resume && S.runStart != null ? S.runStart : S.cfg.start;
@@ -664,15 +803,24 @@
       S.errors = S.errors && resume ? S.errors : [];
       if (!S.seenIds || !resume) S.seenIds = new Map();   // file id -> index, this run
       S.stop = false; S.stopAfterSave = false; S.stoppedAfterSave = false; S.hardStop = null; S.fatal = null;
-      S.fileId = null; S.tileRetriesUsed = 0; S.nonImageFails = 0; S.lastNonImage = null; S.slowWaits = 0;
+      // Keep the id of the file shown when the viewer has not moved since it was learned
+      // (measurements and the pilot then need no extra file switch); otherwise forget it.
+      const cb0 = combo();
+      if (S.fileId && cb0 && S.fileIdx != null && cb0.GetSelectedIndex() === S.fileIdx) S.seenIds.set(S.fileId, S.fileIdx);
+      else { S.fileId = null; S.fileIdx = null; }
+      S.tileRetriesUsed = 0; S.nonImageFails = 0; S.failedFiles = 0; S.stopReason = null; S.lastNonImage = null; S.slowWaits = 0;
       S.status = 'running'; S.startedAt = Date.now(); S.finishedAt = null;
       S.promise = run().then(
-        () => { S.status = S.hardStop ? 'hard-stop' : (S.stop || S.stoppedAfterSave) ? 'stopped' : 'done'; },
+        () => { S.status = S.hardStop ? 'hard-stop' : (S.stop || S.stoppedAfterSave || S.stopReason) ? 'stopped' : 'done'; },
         (e) => { S.status = 'error'; S.fatal = String((e && e.message) || e); },
       ).finally(() => { S.finishedAt = Date.now(); S.page = null; });
       return 'started';
     },
-    /** Stop now: requests in flight end, a file switch in progress is abandoned. */
+    /**
+     * Stop at the next check. Nothing is aborted: a request in flight ends when it
+     * completes or at its timeout, then the run stops; a file switch in progress is
+     * abandoned (its wait checks the flag at every poll).
+     */
     stop() { S.stop = true; return 'stopping'; },
     /** Let the file in progress finish (saved, or failed after its attempts), then stop. */
     stopAfterSave() {
@@ -687,7 +835,7 @@
     probeLevels(opts) {
       if (S.status === 'running') return 'refused: a run is going; stop it first';
       if (S.probing) return 'already probing';
-      if (S.hardStop) return 'refused: hard stop (' + S.hardStop + '); the owner decides first';
+      if (S.hardStop || savedHardStop()) return 'refused: hard stop (' + (S.hardStop || savedHardStop()) + '); the owner decides first';
       S.probing = true;
       S.probeResult = { status: 'probing' };
       S.probePromise = probe(opts).then(
@@ -704,6 +852,7 @@
         current: S.current, tiles: S.page ? S.page.tilesDone + '/' + S.page.tilesTotal : null,
         stopAfterSave: !!S.stopAfterSave,
         retries: S.tileRetriesUsed, slowWaits: S.slowWaits || 0, hardStop: S.hardStop || null, fatal: S.fatal || null,
+        stopReason: S.stopReason || null,
         nonImage: S.lastNonImage ? Object.assign({}, S.lastNonImage) : null,
         minutes: S.startedAt ? Math.round(((S.finishedAt || Date.now()) - S.startedAt) / 60000) : 0,
         last: last ? { index: last.index, w: last.width, h: last.height, s: last.seconds, nav: last.navSeconds, fetch: last.renderSeconds,

@@ -29,7 +29,7 @@ class Sanitize(unittest.TestCase):
     def test_keeps_cyrillic_and_replaces_reserved(self):
         # a Russian case title ("F 1 inv.2 c.3 Church of the village "New": births")
         self.assertEqual(P.sanitize_name('Ф 1 оп.2 д.3 Церковь села "Новое": о рождении'),
-                         "Ф 1 оп.2 д.3 Церковь села _Новое__ о рождении")
+                         "Ф 1 оп.2 д.3 Церковь села _Новое__ о рождении")  # the same title: quotes and colon became "_"
         self.assertEqual(P.sanitize_name("a/b\\c|d?e*f"), "a_b_c_d_e_f")
 
     def test_trims_and_collapses(self):
@@ -248,6 +248,86 @@ class Pack(unittest.TestCase):
         m = P.pack(self.dl, self.dest, STEM, 2, overwrite=True)
         self.assertEqual(m["skipped_existing"], [])
         self.assertEqual(m["files"][0]["width"], 20)
+
+    def test_three_packs_never_install_a_stale_duplicate(self):
+        # Pack 1: an old wrong copy and a newer correct browser duplicate of file 0.
+        old = Path(self.dl, f"{STEM}0000.jpg")
+        old.write_bytes(fake_jpeg(10, 10))
+        os.utime(old, (time.time() - 100, time.time() - 100))
+        self.put(f"{STEM}0000 (1).jpg", fake_jpeg(20, 20))
+        m = P.pack(self.dl, self.dest, STEM, 2)
+        self.assertEqual(m["files"][0]["width"], 20)
+        self.assertEqual(m["duplicates_set_aside"], [f"{STEM}0000.jpg"])
+        self.assertFalse(old.exists())
+        self.assertTrue(Path(self.dl, "_duplicates", f"{STEM}0000.jpg").exists())
+        # Pack 2: file 1 arrives later.
+        self.put(f"{STEM}0001.jpg", fake_jpeg(20, 20))
+        m = P.pack(self.dl, self.dest, STEM, 2)
+        self.assertTrue(m["complete"])
+        # Pack 3 with --overwrite (for a re-downloaded file): the stale copy of file 0 is not picked.
+        self.put(f"{STEM}0001.jpg", fake_jpeg(21, 21))
+        m = P.pack(self.dl, self.dest, STEM, 2, overwrite=True)
+        self.assertEqual([f["width"] for f in m["files"]], [20, 21])
+        self.assertEqual(P.jpeg_info(Path(self.dest, f"{STEM}0000.jpg"))["width"], 20)
+
+    def test_overwrite_skips_identical_and_older_copies(self):
+        self.dest.mkdir(parents=True)
+        packed = Path(self.dest, f"{STEM}0000.jpg")
+        packed.write_bytes(fake_jpeg(20, 20))
+        older = Path(self.dl, f"{STEM}0000.jpg")
+        older.write_bytes(fake_jpeg(10, 10))                       # a stale copy left in the download folder
+        os.utime(older, (time.time() - 100, time.time() - 100))
+        Path(self.dl, f"{STEM}0001.jpg").write_bytes(fake_jpeg(30, 30))
+        Path(self.dest, f"{STEM}0001.jpg").write_bytes(fake_jpeg(30, 30))   # same bytes as the download
+        m = P.pack(self.dl, self.dest, STEM, 2, overwrite=True)
+        self.assertEqual([f["width"] for f in m["files"]], [20, 30])
+        self.assertEqual(m["overwrite_skipped_stale"], [0, 1])
+        self.assertEqual(sorted(m["duplicates_set_aside"]), [f"{STEM}0000.jpg", f"{STEM}0001.jpg"])
+        self.assertEqual(P.jpeg_info(packed)["width"], 20)
+        self.assertEqual(sorted(p.name for p in self.dl.iterdir() if p.is_file()), [])
+
+    def test_overwrite_with_only_a_broken_candidate_is_not_stale(self):
+        self.dest.mkdir(parents=True)
+        Path(self.dest, f"{STEM}0000.jpg").write_bytes(fake_jpeg(20, 20))
+        self.put(f"{STEM}0000.jpg", fake_jpeg(30, 30, eoi=False))   # a broken re-download
+        m = P.pack(self.dl, self.dest, STEM, 1, overwrite=True)
+        self.assertTrue(m["complete"], m)
+        self.assertEqual(m["invalid"], [])
+        self.assertNotIn("overwrite_skipped_stale", m)
+        self.assertEqual([(i["index"], i["name"]) for i in m["invalid_set_aside"]], [(0, f"{STEM}0000.jpg")])
+        self.assertIn("EOI", m["invalid_set_aside"][0]["error"])
+        self.assertEqual(m["duplicates_set_aside"], [f"{STEM}0000.jpg"])
+        self.assertEqual(P.jpeg_info(Path(self.dest, f"{STEM}0000.jpg"))["width"], 20)
+
+    def test_skipped_existing_keeps_its_downloads(self):
+        self.dest.mkdir(parents=True)
+        Path(self.dest, f"{STEM}0000.jpg").write_bytes(fake_jpeg(20, 20))
+        self.put(f"{STEM}0000.jpg", fake_jpeg(30, 30))
+        self.put(f"{STEM}0000 (1).jpg", fake_jpeg(31, 30))
+        m = P.pack(self.dl, self.dest, STEM, 1)
+        self.assertEqual(m["skipped_existing"], [0])
+        self.assertNotIn("duplicates_set_aside", m)
+        self.assertTrue(Path(self.dl, f"{STEM}0000.jpg").exists())
+        self.assertTrue(Path(self.dl, f"{STEM}0000 (1).jpg").exists())
+
+    def test_set_aside_never_overwrites(self):
+        d = Path(self.dl, "_duplicates")
+        d.mkdir()
+        Path(d, f"{STEM}0000.jpg").write_bytes(b"older aside")
+        self.put(f"{STEM}0000.jpg", fake_jpeg(10, 10, eoi=False))   # broken
+        self.put(f"{STEM}0000 (1).jpg", fake_jpeg(10, 10))
+        m = P.pack(self.dl, self.dest, STEM, 1)
+        self.assertTrue(m["complete"])
+        self.assertEqual(m["duplicates_set_aside"], [f"{STEM}0000 (dup 1).jpg"])
+        self.assertEqual(Path(d, f"{STEM}0000.jpg").read_bytes(), b"older aside")
+        self.assertEqual(m["invalid"], [])
+
+    def test_dry_run_sets_nothing_aside(self):
+        self.put(f"{STEM}0000.jpg", fake_jpeg(10, 10))
+        self.put(f"{STEM}0000 (1).jpg", fake_jpeg(11, 10))
+        m = P.pack(self.dl, self.dest, STEM, 1, dry_run=True)
+        self.assertNotIn("duplicates_set_aside", m)
+        self.assertFalse(Path(self.dl, "_duplicates").exists())
 
     def cli(self, *args):
         script = os.path.join(S, "elar_pack.py")

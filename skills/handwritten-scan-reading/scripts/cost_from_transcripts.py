@@ -15,6 +15,9 @@ Examples:
   python3 cost_from_transcripts.py <session>.jsonl <session>/subagents --since 2026-12-04T09:00:00Z --forecast 20 300
   (a path that does not exist, such as <session>/subagents when no subagent ran, is skipped with a warning)
   python3 cost_from_transcripts.py <dir> --price claude-fable-5-2=8,10,16,0.8,40
+  python3 cost_from_transcripts.py <session>.jsonl --since <start> --setup-until <pilot start> --forecast 2 300
+  (--setup-until: usage up to that time is one-time setup, counted once; only the usage after it is
+   extrapolated per unit)
   python3 cost_from_transcripts.py <session>.jsonl --since <start> --forecast 2 300 --as-model claude-sonnet-5-5
   (--as-model prices ALL usage at that model's rates: an estimate of the same work on another model,
    assuming the same token counts, which another model would not reproduce exactly)
@@ -98,8 +101,8 @@ def collect(files, since=None, until=None):
                     continue
                 if m.get("model") in (None, "<synthetic>"):
                     continue
+                ts = line_ts(o)
                 if since or until:
-                    ts = line_ts(o)
                     if ts is None or (since and ts < since) or (until and ts > until):
                         continue
                 u = m["usage"]
@@ -111,10 +114,21 @@ def collect(files, since=None, until=None):
                     w5, w1 = total_w, 0
                 c = {"input": u.get("input_tokens") or 0, "cache_write_5m": w5 or 0, "cache_write_1h": w1 or 0,
                      "cache_read": u.get("cache_read_input_tokens") or 0, "output": u.get("output_tokens") or 0}
-                cur = msgs.setdefault(m["id"], {"model": m["model"], "file": fp, "c": {k: 0 for k in FIELDS}})
+                cur = msgs.setdefault(m["id"], {"model": m["model"], "file": fp, "c": {k: 0 for k in FIELDS}, "ts": ts})
+                if ts is not None and (cur["ts"] is None or ts < cur["ts"]):
+                    cur["ts"] = ts
                 for k in FIELDS:
                     cur["c"][k] = max(cur["c"][k], c[k])
     return msgs
+
+
+def message_cost(c, p):
+    """Price of one message's counters under price entry p (the Haiku tier depends on that request's prompt)."""
+    q = p
+    thr = p.get("prompt_threshold")
+    if thr and p.get("above") and (c["input"] + c["cache_write_5m"] + c["cache_write_1h"] + c["cache_read"]) > thr:
+        q = p["above"]
+    return sum(c[k] * q[k] for k in FIELDS) / 1e6
 
 
 def role_of(fp):
@@ -166,6 +180,9 @@ def main():
     ap.add_argument("--until", metavar="ISO8601", help="count only messages at or before this time")
     ap.add_argument("--forecast", nargs=2, type=int, metavar=("DONE", "TOTAL"),
                     help="linear forecast for the whole job: DONE units finished so far out of TOTAL")
+    ap.add_argument("--setup-until", metavar="ISO8601",
+                    help="with --forecast: usage up to this time (for example the pilot's start) is one-time setup, "
+                         "counted once; only the usage after it is extrapolated per unit")
     ap.add_argument("--as-model", metavar="MODEL",
                     help="estimate: price all usage at this model's rates (from the price table or --price), "
                          "as if the same tokens had been spent on that model")
@@ -181,6 +198,13 @@ def main():
             sys.exit(2)
     since = parse_ts(a.since, "--since") if a.since else None
     until = parse_ts(a.until, "--until") if a.until else None
+    setup_until = parse_ts(a.setup_until, "--setup-until") if a.setup_until else None
+    if setup_until and not a.forecast:
+        sys.stderr.write("error: --setup-until needs --forecast DONE TOTAL\n")
+        sys.exit(2)
+    if setup_until and ((since and setup_until < since) or (until and setup_until > until)):
+        sys.stderr.write("error: --setup-until must lie inside the --since / --until window\n")
+        sys.exit(2)
     date, models = load_prices(a.prices, a.price)
     as_price = None
     if a.as_model:
@@ -212,12 +236,7 @@ def main():
         for v in msgs.values():
             if v["file"] != fp or v["model"] != model:
                 continue
-            c = v["c"]
-            q = p
-            thr = p.get("prompt_threshold")
-            if thr and p.get("above") and (c["input"] + c["cache_write_5m"] + c["cache_write_1h"] + c["cache_read"]) > thr:
-                q = p["above"]
-            total += sum(c[k] * q[k] for k in FIELDS) / 1e6
+            total += message_cost(v["c"], p)
         r["cost_usd"] = round(total, 4)
         if p.get("note") and "assumed" in p["note"]:
             warn.setdefault("~" + p["match"], "note for %s: %s" % (p["match"], p["note"]))
@@ -249,13 +268,26 @@ def main():
     forecast = None
     if a.forecast:
         done, total = a.forecast
-        forecast = {"done": done, "total": total, "per_unit_usd": round(grand["cost_usd"] / done, 4),
-                    "forecast_total_usd": round(grand["cost_usd"] / done * total, 4),
-                    "remaining_usd": round(grand["cost_usd"] / done * (total - done), 4),
-                    "per_unit_tokens": round(grand["all_tokens"] / done),
-                    "forecast_total_tokens": round(grand["all_tokens"] / done * total),
-                    "remaining_tokens": round(grand["all_tokens"] / done * (total - done)),
+        setup_usd, setup_tokens = 0.0, 0
+        if setup_until:
+            for v in msgs.values():
+                if v["ts"] is None or v["ts"] > setup_until:
+                    continue
+                setup_tokens += sum(v["c"][k] for k in FIELDS)
+                p = as_price or price_for(v["model"], models)
+                if p is not None and all(p.get(k) is not None for k in FIELDS):
+                    setup_usd += message_cost(v["c"], p)
+        sample_usd = grand["cost_usd"] - setup_usd
+        sample_tokens = grand["all_tokens"] - setup_tokens
+        forecast = {"done": done, "total": total, "per_unit_usd": round(sample_usd / done, 4),
+                    "forecast_total_usd": round(setup_usd + sample_usd / done * total, 4),
+                    "remaining_usd": round(sample_usd / done * (total - done), 4),
+                    "per_unit_tokens": round(sample_tokens / done),
+                    "forecast_total_tokens": round(setup_tokens + sample_tokens / done * total),
+                    "remaining_tokens": round(sample_tokens / done * (total - done)),
                     "excludes_unpriced_rows": grand["unpriced_rows"] > 0}
+        if setup_until:
+            forecast.update({"setup_until": a.setup_until, "setup_usd": round(setup_usd, 4), "setup_tokens": setup_tokens})
     summary = {"price_table_date": date, "api_prices_caveat": caveat, "as_model": a.as_model, "estimate": bool(a.as_model),
                "window": {"since": a.since, "until": a.until},
                "by_model": by_model, "by_agent": by_agent, "by_role": by_role, "grand_total": grand, "forecast": forecast,
@@ -280,6 +312,9 @@ def main():
                         forecast["forecast_total_usd"], forecast["remaining_usd"], "", "", "", ""])
             w.writerow(["FORECAST per_unit_tokens,forecast_total_tokens,remaining_tokens", "", "", forecast["per_unit_tokens"],
                         forecast["forecast_total_tokens"], forecast["remaining_tokens"], "", "", "", ""])
+            if "setup_usd" in forecast:
+                w.writerow(["FORECAST setup_until,setup_usd,setup_tokens", "", "", forecast["setup_until"],
+                            forecast["setup_usd"], forecast["setup_tokens"], "", "", "", ""])
         w.writerow(["NOTE", caveat])
         print(buf.getvalue(), end="")
     else:
@@ -307,6 +342,9 @@ def main():
                 forecast["done"], forecast["total"], forecast["per_unit_usd"], forecast["per_unit_tokens"], forecast["forecast_total_usd"],
                 forecast["forecast_total_tokens"], forecast["remaining_usd"], forecast["remaining_tokens"],
                 " (unpriced rows excluded from money)" if forecast["excludes_unpriced_rows"] else ""))
+            if "setup_usd" in forecast:
+                print("One-time setup up to %s: %.2f USD / %d tokens, counted once in the whole job; only the usage after it is extrapolated" % (
+                    forecast["setup_until"], forecast["setup_usd"], forecast["setup_tokens"]))
         print("\n" + caveat)
     for w in summary["warnings"]:
         sys.stderr.write("WARNING: %s\n" % w)

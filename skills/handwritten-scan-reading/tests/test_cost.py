@@ -118,6 +118,61 @@ class Forecast(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class SetupUntil(unittest.TestCase):
+    # Setup dialogue (8:00), pilot of 2 files (10:00 and 12:00); each message 1M Opus input = 4 USD.
+    def test_setup_counted_once(self):
+        _, j = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z", "--forecast", "2", "10")
+        f = j["forecast"]
+        self.assertAlmostEqual(f["setup_usd"], 4.0)
+        self.assertAlmostEqual(f["per_unit_usd"], 4.0)           # (12 - 4) / 2
+        self.assertAlmostEqual(f["forecast_total_usd"], 44.0)    # 4 once + 4 x 10
+        self.assertAlmostEqual(f["remaining_usd"], 32.0)
+        self.assertEqual(f["setup_tokens"], 1000000)
+        self.assertEqual(f["forecast_total_tokens"], 11000000)
+        # without it the setup is multiplied with the files: 12 / 2 x 10
+        _, j = run_args(WIN, "--forecast", "2", "10")
+        self.assertAlmostEqual(j["forecast"]["forecast_total_usd"], 60.0)
+        self.assertNotIn("setup_usd", j["forecast"])
+
+    def test_setup_with_as_model_and_text(self):
+        _, j = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z", "--forecast", "2", "10",
+                        "--as-model", "claude-sonnet-5-5")
+        self.assertAlmostEqual(j["forecast"]["forecast_total_usd"], 22.0)   # Sonnet 2 USD per message: 2 + 2 x 10
+        r, _ = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z", "--forecast", "2", "10", fmt=None)
+        self.assertIn("One-time setup", r.stdout)
+
+    def test_needs_forecast_and_window(self):
+        r, _ = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--forecast", r.stderr)
+        r, _ = run_args(WIN, "--since", "2026-12-04T09:30:00Z", "--setup-until", "2026-12-04T09:00:00Z",
+                        "--forecast", "1", "10")
+        self.assertEqual(r.returncode, 2)
+        r, _ = run_args(WIN, "--setup-until", "nonsense", "--forecast", "1", "10")
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_csv_carries_the_setup_row(self):
+        r, _ = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z", "--forecast", "2", "10", fmt="--csv")
+        row = next(l for l in r.stdout.splitlines() if "FORECAST setup_until" in l)
+        self.assertIn("2026-12-04T09:00:00Z,4.0,1000000", row)
+        r, _ = run_args(WIN, "--forecast", "2", "10", fmt="--csv")
+        self.assertNotIn("FORECAST setup_until", r.stdout)
+
+    def test_interim_forecast_counts_setup_and_pilot_once(self):
+        # Full run started at 11:00 after a pilot of 2 files; 3 of 11 files done, so 1 since the full-run start:
+        # everything before 11:00 (8 USD) once, plus 4 USD per full-run file x (11 - 2).
+        _, j = run_args(WIN, "--since", "2026-12-04T07:00:00Z", "--setup-until", "2026-12-04T11:00:00Z",
+                        "--forecast", "1", "9")
+        self.assertAlmostEqual(j["forecast"]["setup_usd"], 8.0)
+        self.assertAlmostEqual(j["forecast"]["forecast_total_usd"], 44.0)
+
+    def test_one_file_case(self):
+        # N = 1: the pilot is the whole run, --forecast 1 1.
+        _, j = run_args(WIN, "--setup-until", "2026-12-04T09:00:00Z", "--forecast", "1", "1")
+        self.assertAlmostEqual(j["forecast"]["forecast_total_usd"], 12.0)
+        self.assertAlmostEqual(j["forecast"]["remaining_usd"], 0.0)
+
+
 class AsModel(unittest.TestCase):
     def test_reprices_all_usage_as_another_model(self):
         lines = [tmsg("a", "2026-12-04T10:00:00Z", inp=1000000),

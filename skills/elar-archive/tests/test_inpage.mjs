@@ -122,3 +122,35 @@ test('suggestNative', () => {
   assert.equal(C.suggestNative([{ level: 13, score: 1.8 }, { level: 14, score: null }]).suggestedNative, 13);
   assert.equal(C.suggestNative([{ level: 13, score: 2.5 }, { level: 14, score: 1.6 }], 2).suggestedNative, 13);
 });
+
+test('suggestNative: an unverified level above is ambiguous; disagreeing tiles alone are not', () => {
+  const ok = [{ level: 12, score: 4.6, tiles: [4.6, 4.1, 4.4] }, { level: 13, score: 1.8, tiles: [1.8, 1.5, 1.7] },
+    { level: 14, score: 0.7, tiles: [0.7, 0.6, 0.7] }];
+  assert.deepEqual(C.suggestNative(ok), { suggestedNative: 13, threshold: 1, ambiguous: false });
+  // level 13: one tile on blank paper scores under the threshold, the others above it: not ambiguous
+  const blank = ok.map((l) => (l.level === 13 ? { level: 13, score: 1.8, tiles: [1.8, 0.3, 1.7] } : l));
+  assert.deepEqual(C.suggestNative(blank), { suggestedNative: 13, threshold: 1, ambiguous: false });
+  // live values from the first site tested: the side tiles of level 13 fell on paper margins
+  const live = [{ level: 12, score: 4.72, tiles: [2.57, 4.72, 2.92] }, { level: 13, score: 1.78, tiles: [0.92, 1.78, 0.94] },
+    { level: 14, score: 0.67, tiles: [0.34, 0.67, 0.35] }];
+  assert.deepEqual(C.suggestNative(live), { suggestedNative: 13, threshold: 1, ambiguous: false });
+  // the suggested level only just passes the threshold
+  assert.equal(C.suggestNative([{ level: 13, score: 1.2 }, { level: 14, score: 0.5 }]).ambiguous, true);
+  // the level above the suggested one was not probed: not shown to be an upscale
+  assert.equal(C.suggestNative([{ level: 12, score: 4.6 }, { level: 13, score: 1.8 }]).ambiguous, true);
+  // the level above is not near the floor (between 0.8 x threshold and the threshold)
+  assert.equal(C.suggestNative([{ level: 13, score: 1.8 }, { level: 14, score: 0.9 }]).ambiguous, true);
+  // the suggested level is the pyramid's top: the level above is listed as above the top level
+  assert.deepEqual(C.suggestNative([{ level: 13, score: 2.0 }, { level: 14, score: 1.8 },
+    { level: 15, score: null, note: 'above the top level' }]), { suggestedNative: 14, threshold: 1, ambiguous: false });
+  // nothing passes: no suggestion; not ambiguous unless a score is near the threshold
+  assert.deepEqual(C.suggestNative([{ level: 14, score: 0.6 }]), { suggestedNative: null, threshold: 1, ambiguous: false });
+  assert.deepEqual(C.suggestNative([{ level: 14, score: 0.9 }]), { suggestedNative: null, threshold: 1, ambiguous: true });
+});
+
+test('probeColumns: 1/4, 1/2 and 3/4 of the width, without repeats', () => {
+  assert.deepEqual(C.probeColumns(5001, 800, 7), [1, 3, 4]);
+  assert.deepEqual(C.probeColumns(2501, 800, 4), [0, 1, 2]);
+  assert.deepEqual(C.probeColumns(700, 800, 1), [0]);
+  assert.deepEqual(C.probeColumns(1200, 800, 2), [0, 1]);
+});
